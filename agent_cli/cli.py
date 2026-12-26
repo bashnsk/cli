@@ -47,8 +47,8 @@ def main(argv: list[str] | None = None) -> int:
         if inline_task := " ".join(args.task).strip():
             engine.run(inline_task)
             return 0
-        setup_readline()
-        ui.console.print("[dim]Команды (Tab): /history, /history show <#>, /export <файл>, /model, 'exit'.[/dim]")
+        setup_readline(cfg.ollama_url)
+        ui.console.print("[dim]Команды (Tab): /history, /history show <#>, /export <файл>, /profile, /model, 'exit'.[/dim]")
         while True:
             try:
                 prompt = ui.console.input("\n[bold cyan]agent>[/bold cyan] ").strip()
