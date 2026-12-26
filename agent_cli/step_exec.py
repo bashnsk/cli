@@ -1,11 +1,12 @@
 from __future__ import annotations
-
-from typing import Any
-
+from typing import Any, Callable
 from .config import AgentConfig
 from .kb import LocalKnowledgeBase
 from .ollama_client import OllamaClient
+from .prompts import PLANNER_PROMPT
 from .tools import ToolResult, run_tool
+
+FINALIZE_NOTE = "Лимит шагов исчерпан. Верни ТОЛЬКО action='final' строго по фактам из verified_steps."
 
 def call_signature(name: str, args: dict[str, Any]) -> str:
     return f"{name}:{sorted(args.items())}"
@@ -42,3 +43,15 @@ def execute_guarded_tool(
     if not res.ok:
         blocked.add(sig)
     return res
+
+def finalize_if_needed(
+    task: str,
+    model: str,
+    verified: list[dict[str, str]],
+    ask_json: Callable[..., tuple[dict[str, Any], dict[str, Any]]],
+    review_fn: Callable[[str, list[dict[str, str]], str], tuple[bool, str]],
+) -> str:
+    payload = {"task": task, "note": FINALIZE_NOTE, "verified_steps": verified}
+    forced, _ = ask_json(model, PLANNER_PROMPT, payload, "[cyan]Финальная сводка по собранным фактам[/cyan]", "cyan", 0.1)
+    cand = str(forced.get("answer", "")).strip()
+    return cand if cand and review_fn(task, verified, cand)[0] else ""

@@ -7,6 +7,7 @@ SLASH_COMPLETIONS = (
     "/history",
     "/history show ",
     "/export ",
+    "/retry",
     "/model ",
     "/model critic ",
     "/profile fast",
@@ -15,8 +16,8 @@ SLASH_COMPLETIONS = (
     "quit",
 )
 PROFILES: dict[str, dict[str, Any]] = {
-    "fast": {"num_ctx": 8192, "max_steps": 6, "temperature": 0.1},
-    "deep": {"num_ctx": 32768, "max_steps": 18, "temperature": 0.25},
+    "fast": {"max_steps": 12, "temperature": 0.1},
+    "deep": {"max_steps": 48, "temperature": 0.25},
 }
 _MODEL_CACHE: list[str] = []
 
@@ -25,7 +26,9 @@ def apply_profile(cfg: Any, profile: str | None) -> None:
         return
     if (preset := PROFILES.get(profile)) is None:
         raise SystemExit(f"Неизвестный профиль: {profile} (доступны: {', '.join(PROFILES)})")
-    cfg.num_ctx, cfg.max_steps, cfg.temperature = int(preset["num_ctx"]), int(preset["max_steps"]), float(preset["temperature"])
+    cfg.max_steps, cfg.temperature = int(preset["max_steps"]), float(preset["temperature"])
+    if "num_ctx" in preset:
+        cfg.num_ctx = int(preset["num_ctx"])
 
 def fetch_ollama_models(ollama_url: str) -> list[str]:
     try:
@@ -42,14 +45,3 @@ def complete_line(line: str, text: str, state: int, models: list[str] | None = N
     else:
         matches = [item for item in SLASH_COMPLETIONS if item.startswith(text)]
     return matches[state] if state < len(matches) else None
-
-def setup_readline(ollama_url: str = "") -> None:
-    try:
-        import readline
-    except ImportError:
-        return
-    if ollama_url:
-        _MODEL_CACHE[:] = fetch_ollama_models(ollama_url)
-    readline.set_completer_delims(" \t\n;")
-    readline.set_completer(lambda text, state: complete_line(readline.get_line_buffer(), text, state))
-    readline.parse_and_bind("tab: complete")

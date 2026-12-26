@@ -8,14 +8,13 @@ from .kb import LocalKnowledgeBase
 from .ollama_client import OllamaClient
 from .prompts import CRITIC_PROMPT, PLANNER_PROMPT
 from .report import render_markdown_report, save_run_artifacts
-from .step_exec import execute_guarded_tool
+from .step_exec import execute_guarded_tool, finalize_if_needed
 from .ui import AgentUI
 __all__ = ["AgentEngine", "render_markdown_report"]
 class AgentEngine:
     def __init__(self, cfg: AgentConfig, ui: AgentUI) -> None:
         self.cfg, self.ui = cfg, ui
-        self.client = OllamaClient(cfg.ollama_url)
-        self.kb = LocalKnowledgeBase(cfg.kb_index_path, cfg.embed_model)
+        self.client, self.kb = OllamaClient(cfg.ollama_url), LocalKnowledgeBase(cfg.kb_index_path, cfg.embed_model)
     def close(self) -> None:
         self.client.close()
     def reindex_kb(self) -> None:
@@ -27,6 +26,11 @@ class AgentEngine:
         msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
         with self.ui.stream_box(title, border_style=style) as on_token:
             return self.client.chat_json(model, msgs, num_ctx=self.cfg.num_ctx, temperature=temp, on_token=on_token)
+    def _review_final(self, task: str, verified: list[dict[str, str]], cand: str) -> tuple[bool, str]:
+        verdict, c_stats = self._ask_json(self.cfg.active_critic_model, CRITIC_PROMPT, {"task": task, "verified_facts": verified, "candidate_answer": cand}, f"[magenta]Критик ({self.cfg.active_critic_model})[/magenta]", "magenta", 0.0)
+        ok, reason = bool(verdict.get("approved", False)), str(verdict.get("reason", "")).strip() or "Без комментария"
+        self.ui.critic_verdict(ok, reason, c_stats["tok_per_s"])
+        return ok, reason
     def run(self, task: str) -> Path:
         started, stamp = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None
@@ -37,18 +41,16 @@ class AgentEngine:
             if deadline is not None and time.monotonic() >= deadline:
                 timed_out = True
                 break
-            ctx = {"task": task, "workdir": str(self.cfg.workdir), "verified_steps": verified[-8:], "dead_ends_do_not_repeat": dead_ends[-12:]}
+            ctx = {"task": task, "step": step, "max_steps": self.cfg.max_steps, "workdir": str(self.cfg.workdir), "verified_steps": verified, "dead_ends_do_not_repeat": dead_ends}
             decision, stats = self._ask_json(self.cfg.model, PLANNER_PROMPT, ctx, f"[cyan]Шаг {step}/{self.cfg.max_steps}: генерация ({self.cfg.model})[/cyan]", "cyan", self.cfg.temperature)
             action, thought = str(decision.get("action", "tool")).strip(), str(decision.get("thought", "")).strip()
             if action == "final":
                 cand = str(decision.get("answer", "")).strip()
-                verdict, c_stats = self._ask_json(self.cfg.active_critic_model, CRITIC_PROMPT, {"task": task, "verified_facts": verified[-10:], "candidate_answer": cand}, f"[magenta]Критик ({self.cfg.active_critic_model})[/magenta]", "magenta", 0.0)
-                ok, reason = bool(verdict.get("approved", False)), str(verdict.get("reason", "")).strip() or "Без комментария"
-                self.ui.critic_verdict(ok, reason, c_stats["tok_per_s"])
+                ok, reason = self._review_final(task, verified, cand)
                 if ok and cand:
                     final_text = cand
                     break
-                dead_ends.append(f"Отклонённый ответ: {reason[:160]}")
+                dead_ends.append(f"Отклонённый ответ: {reason[:200]}")
                 continue
             step_timeout = self.cfg.cmd_timeout if deadline is None else max(1, min(self.cfg.cmd_timeout, int(deadline - time.monotonic())))
             t_name, t_args = str(decision.get("tool", "")).strip(), (decision.get("args") if isinstance(decision.get("args"), dict) else {})
@@ -56,9 +58,11 @@ class AgentEngine:
             self.ui.step_tool(step, self.cfg.max_steps, t_name, thought, res.ok, res.summary, stats["tok_per_s"], detail=res.output)
             if res.ok:
                 verified.append({"tool": res.summary, "output": res.output})
-            elif (ban := f"Запрет {res.signature} ({res.summary}): {res.output[:140]}") not in dead_ends:
+            elif (ban := f"Запрет {res.signature} ({res.summary}): {res.output[:200]}") not in dead_ends:
                 dead_ends.append(ban)
-        final_text = final_text or (f"Лимит времени (**{self.cfg.task_timeout:g} с**). Успешных шагов: **{len(verified)}**." if timed_out else f"Итог не подтверждён критиком. Успешных шагов: **{len(verified)}**.")
+        if not final_text and not timed_out and verified:
+            final_text = finalize_if_needed(task, self.cfg.model, verified, self._ask_json, self._review_final)
+        final_text = final_text or (f"Лимит времени (**{self.cfg.task_timeout:g} с**). Успешных шагов: **{len(verified)}**." if timed_out else f"Ответ не сформирован в пределах лимита шагов ({self.cfg.max_steps}). Успешных шагов: **{len(verified)}**.")
         elapsed = time.monotonic() - started
         run_file = save_run_artifacts(self.cfg.runs_dir, stamp, {"timestamp": stamp, "task": task, "model": self.cfg.model, "critic_model": self.cfg.active_critic_model, "elapsed_seconds": round(elapsed, 2), "verified_steps": verified, "dead_ends": dead_ends, "answer": final_text})
         self.ui.final_answer(final_text, run_file, elapsed, len(verified))

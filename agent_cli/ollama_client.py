@@ -40,11 +40,14 @@ class OllamaClient:
                 if chunk.get("done"):
                     eval_count, eval_ns = int(chunk.get("eval_count") or tokens), int(chunk.get("eval_duration") or 0)
         return "".join(parts), eval_count, eval_ns
-    def chat_json(self, model: str, messages: list[dict[str, str]], num_ctx: int = 16384, temperature: float = 0.2, on_token: Callable[[str, int, float], None] | None = None, retries: int = 2) -> tuple[dict[str, Any], dict[str, Any]]:
+    def chat_json(self, model: str, messages: list[dict[str, str]], num_ctx: int | None = None, temperature: float = 0.2, on_token: Callable[[str, int, float], None] | None = None, retries: int = 2) -> tuple[dict[str, Any], dict[str, Any]]:
         self.ensure_single_model(model)
         dialog, last_err = list(messages), None
+        opts: dict[str, Any] = {"temperature": temperature}
+        if num_ctx is not None:
+            opts["num_ctx"] = num_ctx
         for attempt in range(retries + 1):
-            payload = {"model": model, "messages": dialog, "stream": True, "format": "json", "keep_alive": "15m", "options": {"num_ctx": num_ctx, "temperature": temperature}}
+            payload = {"model": model, "messages": dialog, "stream": True, "format": "json", "keep_alive": "15m", "options": opts}
             raw, eval_count, eval_ns = self._stream_once(payload, on_token)
             try:
                 tps = round(eval_count / (eval_ns / 1e9), 1) if eval_ns > 0 else 0.0

@@ -17,6 +17,10 @@ def _default_critic_model() -> str:
         return env_val
     return load_state(_default_state_file()).get("critic_model", "")
 
+def _default_num_ctx() -> int | None:
+    raw = os.getenv("AGENT_NUM_CTX", "").strip()
+    return int(raw) if raw and int(raw) > 0 else None
+
 def _default_kb_roots() -> list[Path]:
     raw = os.getenv("AGENT_KB_DIRS", "").strip()
     if raw:
@@ -35,14 +39,13 @@ class AgentConfig:
     critic_model: str = field(default_factory=_default_critic_model)
     embed_model: str = field(default_factory=lambda: os.getenv("AGENT_EMBED_MODEL", "nomic-embed-text:latest"))
     proxy: str = field(default_factory=lambda: os.getenv("AGENT_PROXY", "").strip())
-    num_ctx: int = field(default_factory=lambda: int(os.getenv("AGENT_NUM_CTX", "16384")))
+    num_ctx: int | None = field(default_factory=_default_num_ctx)
     temperature: float = field(default_factory=lambda: float(os.getenv("AGENT_TEMPERATURE", "0.2")))
-    max_steps: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_STEPS", "12")))
+    max_steps: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_STEPS", "28")))
     cmd_timeout: int = field(default_factory=lambda: int(os.getenv("AGENT_CMD_TIMEOUT", "45")))
     task_timeout: float | None = field(default_factory=_default_task_timeout)
-    max_output_chars: int = 8000
+    max_output_chars: int = 12000
     auto_approve: bool = False
-    quiet: bool = False
     runs_dir: Path = field(default_factory=lambda: Path(os.getenv("AGENT_RUNS_DIR", str(BASE_DIR / "runs"))))
     kb_index_path: Path = field(default_factory=lambda: Path(os.getenv("AGENT_KB_INDEX", str(BASE_DIR / "kb_index.json"))))
     kb_roots: list[Path] = field(default_factory=_default_kb_roots)
