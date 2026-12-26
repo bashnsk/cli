@@ -3,13 +3,14 @@ import argparse, sys
 from pathlib import Path
 from .config import AgentConfig
 from .engine import AgentEngine
-from .profiles import apply_profile, setup_readline
+from .input_ux import merge_task_with_stdin, read_piped_stdin, save_readline_history, setup_interactive_readline
+from .profiles import apply_profile
 from .repl_cmds import _export_latest_report, _show_history_entry, handle_slash
 from .ui import AgentUI
 __all__ = ["_export_latest_report", "_show_history_entry", "main", "parse_args"]
 def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="agent", description="Локальный ИИ-агент в терминале (Ollama)")
-    p.add_argument("task", nargs="*", help="Текст задачи (если пусто — интерактивный режим)")
+    p.add_argument("task", nargs="*", help="Текст задачи (или пайп через stdin)")
     p.add_argument("-m", "--model", help="Основная модель Ollama (по умолчанию qwen3.5:9b)")
     p.add_argument("-c", "--critic-model", help="Отдельная модель критика")
     p.add_argument("--profile", choices=["fast", "deep"], help="Профиль: fast или deep")
@@ -35,19 +36,19 @@ def _build_config(args: argparse.Namespace) -> AgentConfig:
     cfg.auto_approve = bool(args.yes)
     return cfg
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    args, piped = parse_args(sys.argv[1:] if argv is None else argv), read_piped_stdin()
     cfg, ui = _build_config(args), AgentUI()
     ui.banner(cfg.model, cfg.active_critic_model, cfg.workdir)
     engine = AgentEngine(cfg, ui)
     try:
         if args.reindex:
             engine.reindex_kb()
-            if not args.task:
+            if not args.task and not piped:
                 return 0
-        if inline_task := " ".join(args.task).strip():
+        if inline_task := merge_task_with_stdin(" ".join(args.task), piped):
             engine.run(inline_task)
             return 0
-        setup_readline(cfg.ollama_url)
+        setup_interactive_readline(cfg.ollama_url)
         ui.console.print("[dim]Команды (Tab): /history, /history show <#>, /export <файл>, /profile, /model, 'exit'.[/dim]")
         while True:
             try:
@@ -64,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         ui.error(str(exc))
         return 1
     finally:
+        save_readline_history()
         engine.close()
 if __name__ == "__main__":
     raise SystemExit(main())
