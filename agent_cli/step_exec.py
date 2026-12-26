@@ -48,10 +48,12 @@ def _dedupe_verified(verified: list[dict[str, str]]) -> list[dict[str, str]]:
     return uniq
 
 def finalize_if_needed(task: str, model: str, verified: list[dict[str, str]], ask_json: Callable[..., tuple[dict[str, Any], dict[str, Any]]], review_fn: Callable[[str, list[dict[str, str]], str], tuple[bool, str]]) -> str:
-    facts = _dedupe_verified(verified)
+    facts, last_cand, last_reason = _dedupe_verified(verified), "", ""
     for _ in range(2):
         forced, _ = ask_json(model, PLANNER_PROMPT, {"task": task, "note": FINALIZE_NOTE, "verified_steps": facts}, "[cyan]Финальная сводка по собранным фактам[/cyan]", "cyan", 0.1)
-        cand = str(forced.get("answer") or "").strip()
-        if cand and review_fn(task, facts, cand)[0]:
-            return cand
-    return ""
+        if cand := str(forced.get("answer") or "").strip():
+            ok, reason = review_fn(task, facts, cand)
+            if ok:
+                return cand
+            last_cand, last_reason = cand, reason
+    return f"{last_cand}\n\n---\n> **Замечание критика:** {last_reason}" if last_cand else ""
