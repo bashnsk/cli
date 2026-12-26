@@ -37,14 +37,11 @@ class AgentEngine:
             return self.client.chat_json(model, msgs, num_ctx=self.cfg.num_ctx, temperature=temp, on_token=on_token)
 
     def run(self, task: str) -> Path:
-        started = time.monotonic()
+        started, stamp = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None
-        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        verified, dead_ends, blocked = [], [], set()
-        final_text, timed_out = "", False
+        verified, dead_ends, blocked, final_text, timed_out = [], [], set(), "", False
         confirm_cb = None if self.cfg.auto_approve else self.ui.confirm_command
         self.ui.task_header(task)
-
         for step in range(1, self.cfg.max_steps + 1):
             if deadline is not None and time.monotonic() >= deadline:
                 timed_out = True
@@ -63,19 +60,15 @@ class AgentEngine:
                 dead_ends.append(f"Отклонённый ответ: {reason[:160]}")
                 continue
             step_timeout = self.cfg.cmd_timeout if deadline is None else max(1, min(self.cfg.cmd_timeout, int(deadline - time.monotonic())))
-            t_name = str(decision.get("tool", "")).strip()
-            t_args = decision.get("args") if isinstance(decision.get("args"), dict) else {}
+            t_name, t_args = str(decision.get("tool", "")).strip(), (decision.get("args") if isinstance(decision.get("args"), dict) else {})
             res = execute_guarded_tool(t_name, t_args, self.cfg, step_timeout, confirm_cb, self.kb, self.client, blocked)
             self.ui.step_tool(step, self.cfg.max_steps, t_name, thought, res.ok, res.summary, stats["tok_per_s"], detail=res.output)
             if res.ok:
                 verified.append({"tool": res.summary, "output": res.output})
             elif (ban := f"Запрет {res.signature} ({res.summary}): {res.output[:140]}") not in dead_ends:
                 dead_ends.append(ban)
-
-        if not final_text:
-            final_text = f"Лимит времени (**{self.cfg.task_timeout:g} с**). Успешных шагов: **{len(verified)}**." if timed_out else f"Итог не подтверждён критиком. Успешных шагов: **{len(verified)}**."
+        final_text = final_text or (f"Лимит времени (**{self.cfg.task_timeout:g} с**). Успешных шагов: **{len(verified)}**." if timed_out else f"Итог не подтверждён критиком. Успешных шагов: **{len(verified)}**.")
         elapsed = time.monotonic() - started
-        rec = {"timestamp": stamp, "task": task, "model": self.cfg.model, "critic_model": self.cfg.active_critic_model, "elapsed_seconds": round(elapsed, 2), "verified_steps": verified, "dead_ends": dead_ends, "answer": final_text}
-        run_file = save_run_artifacts(self.cfg.runs_dir, stamp, rec)
+        run_file = save_run_artifacts(self.cfg.runs_dir, stamp, {"timestamp": stamp, "task": task, "model": self.cfg.model, "critic_model": self.cfg.active_critic_model, "elapsed_seconds": round(elapsed, 2), "verified_steps": verified, "dead_ends": dead_ends, "answer": final_text})
         self.ui.final_answer(final_text, run_file, elapsed, len(verified))
         return run_file

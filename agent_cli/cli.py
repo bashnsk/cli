@@ -12,7 +12,7 @@ from .ui import AgentUI
 __all__ = ["_export_latest_report", "_show_history_entry", "main", "parse_args"]
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="agent", description="Универсальный локальный ИИ-агент в терминале (Ollama)")
+    p = argparse.ArgumentParser(prog="agent", description="Локальный ИИ-агент в терминале (Ollama)")
     p.add_argument("task", nargs="*", help="Текст задачи (если пусто — интерактивный режим)")
     p.add_argument("-m", "--model", help="Основная модель Ollama (по умолчанию qwen3.5:9b)")
     p.add_argument("-c", "--critic-model", help="Отдельная модель критика")
@@ -22,23 +22,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--proxy", help="HTTP/HTTPS/SOCKS прокси (либо AGENT_PROXY)")
     p.add_argument("-y", "--yes", action="store_true", help="Не спрашивать подтверждение опасных команд")
     p.add_argument("--reindex", action="store_true", help="Обновить индекс nomic-embed-text")
-    p.add_argument("--kb-dir", action="append", dest="kb_dirs", metavar="PATH", help="Каталог для индексации")
+    p.add_argument("--kb-dir", action="append", dest="kb_dirs", metavar="PATH", help="Каталог индексации")
     return p.parse_args(argv)
 
 def _build_config(args: argparse.Namespace) -> AgentConfig:
     cfg = AgentConfig()
-    cfg.model = args.model or cfg.model
-    cfg.critic_model = args.critic_model or cfg.critic_model
-    cfg.num_ctx = args.ctx or cfg.num_ctx
-    cfg.max_steps = args.max_steps or cfg.max_steps
+    cfg.model, cfg.critic_model = args.model or cfg.model, args.critic_model or cfg.critic_model
+    cfg.num_ctx, cfg.max_steps = args.ctx or cfg.num_ctx, args.max_steps or cfg.max_steps
     if args.timeout is not None:
         if args.timeout <= 0:
             raise SystemExit("--timeout должен быть положительным числом секунд.")
         cfg.task_timeout = args.timeout
-    if args.proxy is not None:
-        cfg.proxy = args.proxy.strip()
-    if args.kb_dirs:
-        cfg.kb_roots = [Path(p).expanduser() for p in args.kb_dirs]
+    cfg.proxy = args.proxy.strip() if args.proxy is not None else cfg.proxy
+    cfg.kb_roots = [Path(p).expanduser() for p in args.kb_dirs] if args.kb_dirs else cfg.kb_roots
     cfg.auto_approve = bool(args.yes)
     return cfg
 
@@ -62,11 +58,10 @@ def main(argv: list[str] | None = None) -> int:
             except (EOFError, KeyboardInterrupt):
                 ui.console.print()
                 break
-            if not prompt or (prompt.startswith("/") and handle_slash(prompt, cfg, engine, ui)):
-                continue
-            if prompt.lower() in {"exit", "quit", "q"}:
-                break
-            engine.run(prompt)
+            if prompt and not (prompt.startswith("/") and handle_slash(prompt, cfg, engine, ui)):
+                if prompt.lower() in {"exit", "quit", "q"}:
+                    break
+                engine.run(prompt)
         return 0
     except Exception as exc:
         ui.error(str(exc))
