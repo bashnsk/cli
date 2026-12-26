@@ -45,6 +45,19 @@ CRITIC_PROMPT = """Ты строгий технический критик.
 или
 {"approved": false, "reason": "каких именно фактов не хватает и чем их проверить"}"""
 
+def _render_markdown_report(record: dict[str, Any]) -> str:
+    steps_md = "\n".join(
+        f"- `{item.get('tool', '')}`" for item in record.get("verified_steps", [])
+    ) or "- (инструменты не вызывались)"
+    return (
+        f"# Отчёт запуска {record['timestamp']}\n\n"
+        f"- **Задача:** {record['task']}\n"
+        f"- **Модель:** `{record['model']}` (критик: `{record['critic_model']}`)\n"
+        f"- **Время выполнения:** {record['elapsed_seconds']} с\n\n"
+        f"## Проверенные шаги\n\n{steps_md}\n\n"
+        f"## Итоговый ответ\n\n{record['answer']}\n"
+    )
+
 class AgentEngine:
     def __init__(self, cfg: AgentConfig, ui: AgentUI) -> None:
         self.cfg = cfg
@@ -69,6 +82,7 @@ class AgentEngine:
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         self.cfg.runs_dir.mkdir(parents=True, exist_ok=True)
         run_file = self.cfg.runs_dir / f"{stamp}.json"
+        report_file = self.cfg.runs_dir / f"{stamp}.md"
 
         verified_steps: list[dict[str, str]] = []
         dead_ends: list[str] = []
@@ -180,5 +194,6 @@ class AgentEngine:
             "answer": final_text,
         }
         run_file.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        report_file.write_text(_render_markdown_report(record), encoding="utf-8")
         self.ui.final_answer(final_text, run_file, elapsed, len(verified_steps))
         return run_file
