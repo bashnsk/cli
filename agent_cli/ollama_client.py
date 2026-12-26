@@ -44,44 +44,62 @@ class OllamaClient:
         num_ctx: int = 16384,
         temperature: float = 0.2,
         on_token: Callable[[str, int, float], None] | None = None,
+        retries: int = 2,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         self.ensure_single_model(model)
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": messages,
-            "stream": True,
-            "format": "json",
-            "keep_alive": "15m",
-            "options": {"num_ctx": num_ctx, "temperature": temperature},
-        }
-        parts: list[str] = []
-        tokens = 0
-        eval_count = 0
-        eval_ns = 0
-        t0 = time.monotonic()
+        dialog = list(messages)
+        last_err: Exception | None = None
 
-        with self._client.stream("POST", "/api/chat", json=payload) as resp:
-            resp.raise_for_status()
-            for line in resp.iter_lines():
-                if not line:
-                    continue
-                chunk = json.loads(line)
-                delta = chunk.get("message", {}).get("content", "")
-                if delta:
-                    parts.append(delta)
-                    tokens += 1
-                    elapsed = max(0.05, time.monotonic() - t0)
-                    if on_token is not None:
-                        on_token("".join(parts), tokens, tokens / elapsed)
-                if chunk.get("done"):
-                    eval_count = int(chunk.get("eval_count") or tokens)
-                    eval_ns = int(chunk.get("eval_duration") or 0)
+        for attempt in range(retries + 1):
+            payload: dict[str, Any] = {
+                "model": model,
+                "messages": dialog,
+                "stream": True,
+                "format": "json",
+                "keep_alive": "15m",
+                "options": {"num_ctx": num_ctx, "temperature": temperature},
+            }
+            parts: list[str] = []
+            tokens = 0
+            eval_count = 0
+            eval_ns = 0
+            t0 = time.monotonic()
 
-        raw = "".join(parts)
-        parsed = _extract_json(raw)
-        tps = round(eval_count / (eval_ns / 1e9), 1) if eval_ns > 0 else 0.0
-        stats = {"eval_tokens": eval_count, "tok_per_s": tps, "model": model}
-        return parsed, stats
+            with self._client.stream("POST", "/api/chat", json=payload) as resp:
+                resp.raise_for_status()
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    chunk = json.loads(line)
+                    delta = chunk.get("message", {}).get("content", "")
+                    if delta:
+                        parts.append(delta)
+                        tokens += 1
+                        elapsed = max(0.05, time.monotonic() - t0)
+                        if on_token is not None:
+                            on_token("".join(parts), tokens, tokens / elapsed)
+                    if chunk.get("done"):
+                        eval_count = int(chunk.get("eval_count") or tokens)
+                        eval_ns = int(chunk.get("eval_duration") or 0)
+
+            raw = "".join(parts)
+            try:
+                parsed = _extract_json(raw)
+                tps = round(eval_count / (eval_ns / 1e9), 1) if eval_ns > 0 else 0.0
+                return parsed, {"eval_tokens": eval_count, "tok_per_s": tps, "model": model}
+            except ValueError as exc:
+                last_err = exc
+                if attempt < retries:
+                    dialog.append({"role": "assistant", "content": raw[:1200]})
+                    dialog.append(
+                        {
+                            "role": "user",
+                            "content": "Предыдущий ответ не распарсился как JSON. Верни СТРОГО один валидный JSON-объект без лишнего текста, экранируя переводы строк как \\n.",
+                        }
+                    )
+
+        assert last_err is not None
+        raise last_err
 
     def embed_texts(self, model: str, texts: list[str]) -> list[list[float]]:
         self.ensure_single_model(model)
@@ -96,18 +114,15 @@ class OllamaClient:
 
 def _extract_json(text: str) -> dict[str, Any]:
     cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-    try:
-        obj = json.loads(cleaned)
-        if isinstance(obj, dict):
-            return obj
-    except json.JSONDecodeError:
-        pass
+    candidates = [cleaned]
     match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
     if match:
+        candidates.append(match.group(0))
+    for item in candidates:
         try:
-            obj = json.loads(match.group(0))
+            obj = json.loads(item, strict=False)
             if isinstance(obj, dict):
                 return obj
         except json.JSONDecodeError:
-            pass
+            continue
     raise ValueError(f"Модель вернула невалидный JSON: {cleaned[:300]}")
