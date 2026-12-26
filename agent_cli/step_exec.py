@@ -23,21 +23,20 @@ def prompt_confirm(cfg: AgentConfig, console: Any, cmd: str, reasons: list[str])
         return True
     return ans in {"y", "yes", "д", "да"}
 
-def execute_guarded_tool(
-    name: str,
-    args: dict[str, Any],
-    cfg: AgentConfig,
-    timeout: int,
-    confirm_fn: Any,
-    kb: LocalKnowledgeBase,
-    client: OllamaClient,
-    seen: set[str],
-) -> ToolResult:
+def execute_guarded_tool(name: str, args: dict[str, Any], cfg: AgentConfig, timeout: int, confirm_fn: Any, kb: LocalKnowledgeBase, client: OllamaClient, seen: set[str]) -> ToolResult:
     sig = call_signature(name, args)
     if sig in seen:
         return ToolResult(False, f"заблокирован повтор {name}", "Этот вызов уже выполнялся в этой задаче; не повторяй его, выбери другую команду или верни action='final'.", sig)
     seen.add(sig)
     return run_tool(name, args, cfg.workdir, timeout=timeout, max_chars=cfg.max_output_chars, confirm_fn=confirm_fn, kb=kb, client=client, proxy=cfg.proxy)
+
+def record_step(res: ToolResult, verified: list[dict[str, str]], dead_ends: list[str], repeat_streak: int) -> int:
+    streak = repeat_streak + 1 if res.summary.startswith("заблокирован повтор") else 0
+    if res.ok:
+        verified.append({"tool": res.summary, "output": res.output})
+    elif (ban := f"Запрет {res.signature} ({res.summary}): {res.output[:200]}") not in dead_ends:
+        dead_ends.append(ban)
+    return streak
 
 def _dedupe_verified(verified: list[dict[str, str]]) -> list[dict[str, str]]:
     uniq, keys = [], set()
