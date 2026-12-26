@@ -1,27 +1,18 @@
 from __future__ import annotations
-
-import json
-import time
+import json, time
 from collections.abc import Callable
 from typing import Any
-
 import httpx
-
 from .json_utils import extract_json as _extract_json
-
 __all__ = ["OllamaClient", "_extract_json"]
-
 class OllamaClient:
     """Последовательный клиент Ollama: не более одной активной модели в VRAM."""
-
     def __init__(self, base_url: str, timeout: float = 300.0) -> None:
         self.base_url = base_url.rstrip("/")
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
         self._loaded_model: str | None = None
-
     def close(self) -> None:
         self._client.close()
-
     def unload(self, model: str) -> None:
         try:
             self._client.post("/api/generate", json={"model": model, "prompt": "", "stream": False, "keep_alive": 0}, timeout=30.0)
@@ -29,12 +20,10 @@ class OllamaClient:
             pass
         if self._loaded_model == model:
             self._loaded_model = None
-
     def ensure_single_model(self, model: str) -> None:
         if self._loaded_model and self._loaded_model != model:
             self.unload(self._loaded_model)
         self._loaded_model = model
-
     def _stream_once(self, payload: dict[str, Any], on_token: Callable[[str, int, float], None] | None) -> tuple[str, int, int]:
         parts, tokens, eval_count, eval_ns, t0 = [], 0, 0, 0, time.monotonic()
         with self._client.stream("POST", "/api/chat", json=payload) as resp:
@@ -51,7 +40,6 @@ class OllamaClient:
                 if chunk.get("done"):
                     eval_count, eval_ns = int(chunk.get("eval_count") or tokens), int(chunk.get("eval_duration") or 0)
         return "".join(parts), eval_count, eval_ns
-
     def chat_json(self, model: str, messages: list[dict[str, str]], num_ctx: int = 16384, temperature: float = 0.2, on_token: Callable[[str, int, float], None] | None = None, retries: int = 2) -> tuple[dict[str, Any], dict[str, Any]]:
         self.ensure_single_model(model)
         dialog, last_err = list(messages), None
@@ -66,7 +54,6 @@ class OllamaClient:
                 if attempt < retries:
                     dialog.extend([{"role": "assistant", "content": raw[:1200]}, {"role": "user", "content": "Верни СТРОГО один валидный JSON-объект, экранируя переводы строк как \\n."}])
         raise last_err  # type: ignore[misc]
-
     def embed_texts(self, model: str, texts: list[str]) -> list[list[float]]:
         self.ensure_single_model(model)
         resp = self._client.post("/api/embed", json={"model": model, "input": texts, "keep_alive": "2m"})

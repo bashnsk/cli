@@ -1,11 +1,8 @@
 from __future__ import annotations
-
-import json
-import time
+import json, time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-
 from .config import AgentConfig
 from .kb import LocalKnowledgeBase
 from .ollama_client import OllamaClient
@@ -13,29 +10,23 @@ from .prompts import CRITIC_PROMPT, PLANNER_PROMPT
 from .report import render_markdown_report, save_run_artifacts
 from .step_exec import execute_guarded_tool
 from .ui import AgentUI
-
 __all__ = ["AgentEngine", "render_markdown_report"]
-
 class AgentEngine:
     def __init__(self, cfg: AgentConfig, ui: AgentUI) -> None:
         self.cfg, self.ui = cfg, ui
         self.client = OllamaClient(cfg.ollama_url)
         self.kb = LocalKnowledgeBase(cfg.kb_index_path, cfg.embed_model)
-
     def close(self) -> None:
         self.client.close()
-
     def reindex_kb(self) -> None:
         with self.ui.console.status(f"[cyan]Индексация ({self.cfg.embed_model})...[/cyan]", spinner="dots"):
             updated, total = self.kb.index_dirs(self.cfg.kb_roots, self.client)
         self.client.unload(self.cfg.embed_model)
         self.ui.info(f"Индекс обновлён: {updated} файлов, всего фрагментов: {total}.")
-
     def _ask_json(self, model: str, sys_msg: str, payload: dict[str, Any], title: str, style: str, temp: float) -> tuple[dict[str, Any], dict[str, Any]]:
         msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
         with self.ui.stream_box(title, border_style=style) as on_token:
             return self.client.chat_json(model, msgs, num_ctx=self.cfg.num_ctx, temperature=temp, on_token=on_token)
-
     def run(self, task: str) -> Path:
         started, stamp = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None

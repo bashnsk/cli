@@ -1,16 +1,11 @@
 from __future__ import annotations
-
-import argparse
-import sys
+import argparse, sys
 from pathlib import Path
-
 from .config import AgentConfig
 from .engine import AgentEngine
 from .repl_cmds import _export_latest_report, _show_history_entry, handle_slash
 from .ui import AgentUI
-
 __all__ = ["_export_latest_report", "_show_history_entry", "main", "parse_args"]
-
 def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="agent", description="Локальный ИИ-агент в терминале (Ollama)")
     p.add_argument("task", nargs="*", help="Текст задачи (если пусто — интерактивный режим)")
@@ -24,7 +19,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--reindex", action="store_true", help="Обновить индекс nomic-embed-text")
     p.add_argument("--kb-dir", action="append", dest="kb_dirs", metavar="PATH", help="Каталог индексации")
     return p.parse_args(argv)
-
 def _build_config(args: argparse.Namespace) -> AgentConfig:
     cfg = AgentConfig()
     cfg.model, cfg.critic_model = args.model or cfg.model, args.critic_model or cfg.critic_model
@@ -37,7 +31,6 @@ def _build_config(args: argparse.Namespace) -> AgentConfig:
     cfg.kb_roots = [Path(p).expanduser() for p in args.kb_dirs] if args.kb_dirs else cfg.kb_roots
     cfg.auto_approve = bool(args.yes)
     return cfg
-
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     cfg, ui = _build_config(args), AgentUI()
@@ -68,6 +61,5 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         engine.close()
-
 if __name__ == "__main__":
     raise SystemExit(main())
