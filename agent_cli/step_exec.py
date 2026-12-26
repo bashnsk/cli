@@ -11,6 +11,15 @@ FINALIZE_NOTE = "Лимит шагов исчерпан. Верни ТОЛЬКО
 def call_signature(name: str, args: dict[str, Any]) -> str:
     return f"{name}:{sorted(args.items())}"
 
+def prompt_confirm(cfg: AgentConfig, console: Any, cmd: str, reasons: list[str]) -> bool:
+    if cfg.auto_approve:
+        return True
+    ans = console.input(f"[red]Опасная команда ({', '.join(reasons)}):[/red] {cmd}\n[yellow]Выполнить? [y=да / a=все в сессии / N=нет]: [/yellow]").strip().lower()
+    if ans in {"a", "all", "все", "всё"}:
+        cfg.auto_approve = True
+        return True
+    return ans in {"y", "yes", "д", "да"}
+
 def execute_guarded_tool(
     name: str,
     args: dict[str, Any],
@@ -23,23 +32,8 @@ def execute_guarded_tool(
 ) -> ToolResult:
     sig = call_signature(name, args)
     if sig in blocked:
-        return ToolResult(
-            False,
-            f"заблокирован повтор {name}",
-            "Этот вызов уже завершился ошибкой ранее; выбери другой инструмент или аргументы.",
-            sig,
-        )
-    res = run_tool(
-        name,
-        args,
-        cfg.workdir,
-        timeout=timeout,
-        max_chars=cfg.max_output_chars,
-        confirm_fn=confirm_fn,
-        kb=kb,
-        client=client,
-        proxy=cfg.proxy,
-    )
+        return ToolResult(False, f"заблокирован повтор {name}", "Этот вызов уже завершился ошибкой ранее; выбери другой инструмент или аргументы.", sig)
+    res = run_tool(name, args, cfg.workdir, timeout=timeout, max_chars=cfg.max_output_chars, confirm_fn=confirm_fn, kb=kb, client=client, proxy=cfg.proxy)
     if not res.ok:
         blocked.add(sig)
     return res

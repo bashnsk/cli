@@ -8,7 +8,7 @@ from .kb import LocalKnowledgeBase
 from .ollama_client import OllamaClient
 from .prompts import CRITIC_PROMPT, PLANNER_PROMPT
 from .report import render_markdown_report, save_run_artifacts
-from .step_exec import execute_guarded_tool, finalize_if_needed
+from .step_exec import execute_guarded_tool, finalize_if_needed, prompt_confirm
 from .ui import AgentUI
 __all__ = ["AgentEngine", "render_markdown_report"]
 class AgentEngine:
@@ -32,13 +32,7 @@ class AgentEngine:
         self.ui.critic_verdict(ok, reason, c_stats["tok_per_s"])
         return ok, reason
     def _confirm(self, cmd: str, reasons: list[str]) -> bool:
-        if self.cfg.auto_approve:
-            return True
-        ans = self.ui.console.input(f"[red]Опасная команда ({', '.join(reasons)}):[/red] {cmd}\n[yellow]Выполнить? [y=да / a=все в сессии / N=нет]: [/yellow]").strip().lower()
-        if ans in {"a", "all", "все", "всё"}:
-            self.cfg.auto_approve = True
-            return True
-        return ans in {"y", "yes", "д", "да"}
+        return prompt_confirm(self.cfg, self.ui.console, cmd, reasons)
     def run(self, task: str) -> Path:
         started, stamp = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None
