@@ -9,6 +9,11 @@ __all__ = ["_export_latest_report", "_show_history_entry", "handle_slash", "load
 def handle_slash(prompt: str, cfg: AgentConfig, engine: AgentEngine, ui: AgentUI) -> bool:
     parts, tokens = prompt.split(maxsplit=1), prompt.split()
     cmd = parts[0].lower()
+    if cmd == "/auto":
+        arg = tokens[1].lower() if len(tokens) > 1 else ""
+        cfg.auto_approve = (not cfg.auto_approve) if not arg else arg in {"on", "1", "yes", "true", "да"}
+        ui.info(f"Автоподтверждение опасных команд: {'ВКЛ' if cfg.auto_approve else 'ВЫКЛ'}")
+        return True
     if cmd == "/retry":
         rows = load_recent_runs(cfg.runs_dir, limit=1)
         last_task = str(rows[0].get("task", "")).strip() if rows else ""

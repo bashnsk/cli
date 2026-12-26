@@ -8,7 +8,7 @@ from .kb import LocalKnowledgeBase
 from .ollama_client import OllamaClient
 from .prompts import CRITIC_PROMPT, PLANNER_PROMPT
 from .report import render_markdown_report, save_run_artifacts
-from .step_exec import execute_guarded_tool, finalize_if_needed
+from .step_exec import execute_guarded_tool, finalize_if_needed, prompt_confirm, record_step
 from .ui import AgentUI
 __all__ = ["AgentEngine", "render_markdown_report"]
 class AgentEngine:
@@ -31,11 +31,12 @@ class AgentEngine:
         ok, reason = bool(verdict.get("approved", False)), str(verdict.get("reason", "")).strip() or "Без комментария"
         self.ui.critic_verdict(ok, reason, c_stats["tok_per_s"])
         return ok, reason
+    def _confirm(self, cmd: str, reasons: list[str]) -> bool:
+        return prompt_confirm(self.cfg, self.ui.console, cmd, reasons)
     def run(self, task: str) -> Path:
         started, stamp = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None
-        verified, dead_ends, blocked, final_text, timed_out = [], [], set(), "", False
-        confirm_cb = None if self.cfg.auto_approve else self.ui.confirm_command
+        verified, dead_ends, blocked, final_text, timed_out, streak = [], [], set(), "", False, 0
         self.ui.task_header(task)
         for step in range(1, self.cfg.max_steps + 1):
             if deadline is not None and time.monotonic() >= deadline:
@@ -54,12 +55,10 @@ class AgentEngine:
                 continue
             step_timeout = self.cfg.cmd_timeout if deadline is None else max(1, min(self.cfg.cmd_timeout, int(deadline - time.monotonic())))
             t_name, t_args = str(decision.get("tool", "")).strip(), (decision.get("args") if isinstance(decision.get("args"), dict) else {})
-            res = execute_guarded_tool(t_name, t_args, self.cfg, step_timeout, confirm_cb, self.kb, self.client, blocked)
+            res = execute_guarded_tool(t_name, t_args, self.cfg, step_timeout, self._confirm, self.kb, self.client, blocked)
             self.ui.step_tool(step, self.cfg.max_steps, t_name, thought, res.ok, res.summary, stats["tok_per_s"], detail=res.output)
-            if res.ok:
-                verified.append({"tool": res.summary, "output": res.output})
-            elif (ban := f"Запрет {res.signature} ({res.summary}): {res.output[:200]}") not in dead_ends:
-                dead_ends.append(ban)
+            if (streak := record_step(res, verified, dead_ends, streak)) >= 3:
+                break
         if not final_text and not timed_out and verified:
             final_text = finalize_if_needed(task, self.cfg.model, verified, self._ask_json, self._review_final)
         final_text = final_text or (f"Лимит времени (**{self.cfg.task_timeout:g} с**). Успешных шагов: **{len(verified)}**." if timed_out else f"Ответ не сформирован в пределах лимита шагов ({self.cfg.max_steps}). Успешных шагов: **{len(verified)}**.")

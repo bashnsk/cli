@@ -4,6 +4,7 @@ from typing import Any
 from urllib.request import urlopen
 
 SLASH_COMPLETIONS = (
+    "/auto",
     "/history",
     "/history show ",
     "/export ",
