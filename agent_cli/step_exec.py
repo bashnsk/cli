@@ -10,6 +10,7 @@ FINALIZE_NOTE = (
     "Лимит шагов исчерпан. Инструменты отключены. "
     "Верни СТРОГО JSON {\"action\": \"final\", \"thought\": \"итог\", \"answer\": \"ответ в Markdown по фактам\"}."
 )
+SCHEMA_HINT = "Укажи tool и args, например: {\"action\":\"tool\",\"tool\":\"bash\",\"args\":{\"command\":\"emerge --info\"}}."
 
 def call_signature(name: str, args: dict[str, Any]) -> str:
     return f"{name}:{sorted(args.items())}"
@@ -26,8 +27,10 @@ def prompt_confirm(cfg: AgentConfig, console: Any, cmd: str, reasons: list[str])
 def execute_guarded_tool(name: str, args: dict[str, Any], cfg: AgentConfig, timeout: int, confirm_fn: Any, kb: LocalKnowledgeBase, client: OllamaClient, seen: set[str]) -> ToolResult:
     sig = call_signature(name, args)
     if sig in seen:
-        return ToolResult(False, f"заблокирован повтор {name}", "Этот вызов уже выполнялся в этой задаче; не повторяй его, выбери другую команду или верни action='final'.", sig)
+        return ToolResult(False, f"заблокирован повтор {name or 'пустого вызова'}", f"Не повторяй этот вызов. {SCHEMA_HINT}", sig)
     seen.add(sig)
+    if not name or not args:
+        return ToolResult(False, f"неполный вызов: {name or 'без имени'}", SCHEMA_HINT, sig)
     return run_tool(name, args, cfg.workdir, timeout=timeout, max_chars=cfg.max_output_chars, confirm_fn=confirm_fn, kb=kb, client=client, proxy=cfg.proxy)
 
 def record_step(res: ToolResult, verified: list[dict[str, str]], dead_ends: list[str], repeat_streak: int) -> int:
