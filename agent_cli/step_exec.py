@@ -6,7 +6,10 @@ from .ollama_client import OllamaClient
 from .prompts import PLANNER_PROMPT
 from .tools import ToolResult, run_tool
 
-FINALIZE_NOTE = "Лимит шагов исчерпан. Верни ТОЛЬКО action='final' строго по фактам из verified_steps."
+FINALIZE_NOTE = (
+    "Лимит шагов исчерпан. Инструменты отключены. "
+    "Верни СТРОГО JSON {\"action\": \"final\", \"thought\": \"итог\", \"answer\": \"ответ в Markdown по фактам\"}."
+)
 
 def call_signature(name: str, args: dict[str, Any]) -> str:
     return f"{name}:{sorted(args.items())}"
@@ -28,24 +31,28 @@ def execute_guarded_tool(
     confirm_fn: Any,
     kb: LocalKnowledgeBase,
     client: OllamaClient,
-    blocked: set[str],
+    seen: set[str],
 ) -> ToolResult:
     sig = call_signature(name, args)
-    if sig in blocked:
-        return ToolResult(False, f"заблокирован повтор {name}", "Этот вызов уже завершился ошибкой ранее; выбери другой инструмент или аргументы.", sig)
-    res = run_tool(name, args, cfg.workdir, timeout=timeout, max_chars=cfg.max_output_chars, confirm_fn=confirm_fn, kb=kb, client=client, proxy=cfg.proxy)
-    if not res.ok:
-        blocked.add(sig)
-    return res
+    if sig in seen:
+        return ToolResult(False, f"заблокирован повтор {name}", "Этот вызов уже выполнялся в этой задаче; не повторяй его, выбери другую команду или верни action='final'.", sig)
+    seen.add(sig)
+    return run_tool(name, args, cfg.workdir, timeout=timeout, max_chars=cfg.max_output_chars, confirm_fn=confirm_fn, kb=kb, client=client, proxy=cfg.proxy)
 
-def finalize_if_needed(
-    task: str,
-    model: str,
-    verified: list[dict[str, str]],
-    ask_json: Callable[..., tuple[dict[str, Any], dict[str, Any]]],
-    review_fn: Callable[[str, list[dict[str, str]], str], tuple[bool, str]],
-) -> str:
-    payload = {"task": task, "note": FINALIZE_NOTE, "verified_steps": verified}
-    forced, _ = ask_json(model, PLANNER_PROMPT, payload, "[cyan]Финальная сводка по собранным фактам[/cyan]", "cyan", 0.1)
-    cand = str(forced.get("answer", "")).strip()
-    return cand if cand and review_fn(task, verified, cand)[0] else ""
+def _dedupe_verified(verified: list[dict[str, str]]) -> list[dict[str, str]]:
+    uniq, keys = [], set()
+    for item in verified:
+        key = (item.get("tool", ""), item.get("output", "")[:200])
+        if key not in keys:
+            keys.add(key)
+            uniq.append(item)
+    return uniq
+
+def finalize_if_needed(task: str, model: str, verified: list[dict[str, str]], ask_json: Callable[..., tuple[dict[str, Any], dict[str, Any]]], review_fn: Callable[[str, list[dict[str, str]], str], tuple[bool, str]]) -> str:
+    facts = _dedupe_verified(verified)
+    for _ in range(2):
+        forced, _ = ask_json(model, PLANNER_PROMPT, {"task": task, "note": FINALIZE_NOTE, "verified_steps": facts}, "[cyan]Финальная сводка по собранным фактам[/cyan]", "cyan", 0.1)
+        cand = str(forced.get("answer") or "").strip()
+        if cand and review_fn(task, facts, cand)[0]:
+            return cand
+    return ""
