@@ -59,10 +59,11 @@ class AgentEngine:
             self.ui.step_tool(step, self.cfg.max_steps, t_name, thought, res.ok, res.summary, stats["tok_per_s"], detail=res.output)
             if (streak := record_step(res, verified, dead_ends, streak)) >= 3:
                 break
-        if not final_text and not timed_out and verified:
+        if not final_text and not timed_out:
             final_text = finalize_if_needed(task, self.cfg.model, verified, self._ask_json, self._review_final)
         final_text = final_text or (f"Лимит времени (**{self.cfg.task_timeout:g} с**). Успешных шагов: **{len(verified)}**." if timed_out else f"Ответ не сформирован в пределах лимита шагов ({self.cfg.max_steps}). Успешных шагов: **{len(verified)}**.")
         elapsed = time.monotonic() - started
+        label = self.cfg.model if self.cfg.active_critic_model == self.cfg.model else f"{self.cfg.model} / критик: {self.cfg.active_critic_model}"
         run_file = save_run_artifacts(self.cfg.runs_dir, stamp, {"timestamp": stamp, "task": task, "model": self.cfg.model, "critic_model": self.cfg.active_critic_model, "elapsed_seconds": round(elapsed, 2), "verified_steps": verified, "dead_ends": dead_ends, "answer": final_text})
-        self.ui.final_answer(final_text, run_file, elapsed, len(verified))
+        self.ui.final_answer(final_text, run_file, elapsed, len(verified), model=label)
         return run_file

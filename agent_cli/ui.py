@@ -1,40 +1,36 @@
 from __future__ import annotations
-
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
-
 from rich.console import Console
 from rich.live import Live
 from rich.panel import Panel
 from rich.rule import Rule
 from rich.text import Text
-
 from .ui_views import render_banner, render_history_table, render_markdown_panel, render_step_panel
-
 class AgentUI:
-    def __init__(self) -> None:
-        self.console = Console()
-
+    def __init__(self, quiet: bool = False) -> None:
+        self.console, self.quiet = Console(), quiet
     def banner(self, model: str, critic_model: str, workdir: Path) -> None:
-        render_banner(self.console, model, critic_model, workdir)
-
+        if not self.quiet:
+            render_banner(self.console, model, critic_model, workdir)
     def task_header(self, task: str) -> None:
-        self.console.print()
-        self.console.print(Rule("[bold yellow]Задача[/bold yellow]", style="yellow"))
-        self.console.print(Text(task, style="bold white"))
-        self.console.print()
-
+        if not self.quiet:
+            self.console.print()
+            self.console.print(Rule("[bold yellow]Задача[/bold yellow]", style="yellow"))
+            self.console.print(Text(task, style="bold white"))
+            self.console.print()
     @contextmanager
     def stream_box(self, title: str, border_style: str = "cyan") -> Iterator:
+        if self.quiet:
+            yield lambda _text, _tokens, _tps: None
+            return
         def _render(text: str = "", tokens: int = 0, tps: float = 0.0) -> Panel:
             tail = text[-480:].replace("\n", " ") if text else "ожидание первого токена..."
             sub = f"[dim]{tokens} ток. · {tps:.1f} tok/s[/dim]" if tokens else ""
             return Panel(Text(tail, style="dim white"), title=title, subtitle=sub, border_style=border_style, padding=(0, 1))
-
         with Live(_render(), console=self.console, refresh_per_second=12, transient=True) as live:
             yield lambda text, tokens, tps: live.update(_render(text, tokens, tps))
-
     def confirm_command(self, command: str, reasons: list[str]) -> bool:
         body = Text("Причины: " + ", ".join(reasons) + "\n", style="bold yellow")
         body.append(command, style="bold white")
@@ -43,27 +39,26 @@ class AgentUI:
             return self.console.input("[bold yellow]Выполнить? [y/N]: [/bold yellow]").strip().lower() in {"y", "yes", "д", "да"}
         except (EOFError, KeyboardInterrupt):
             return False
-
     def show_history(self, items: list[dict[str, Any]]) -> None:
         render_history_table(self.console, items)
-
     def show_report(self, title: str, markdown_text: str) -> None:
         render_markdown_panel(self.console, f"[bold cyan]{title}[/bold cyan]", markdown_text)
-
     def step_tool(self, step: int, max_steps: int, tool: str, thought: str, ok: bool, summary: str, tps: float, detail: str = "") -> None:
-        render_step_panel(self.console, step, max_steps, tool, thought, ok, summary, tps, detail)
-
+        if not self.quiet:
+            render_step_panel(self.console, step, max_steps, tool, thought, ok, summary, tps, detail)
     def critic_verdict(self, approved: bool, reason: str, tps: float) -> None:
-        style, label = ("green", "ПРИНЯТО") if approved else ("magenta", "ОТКЛОНЕНО")
-        speed = f" [dim]({tps:.1f} tok/s)[/dim]" if tps > 0 else ""
-        self.console.print(Panel(Text(reason, style="white"), title=f"[bold {style}]Критик: {label}[/bold {style}]{speed}", border_style=style, padding=(0, 1)))
-
-    def final_answer(self, answer: str, run_file: Path, elapsed_s: float, steps_done: int) -> None:
+        if not self.quiet:
+            style, label = ("green", "ПРИНЯТО") if approved else ("magenta", "ОТКЛОНЕНО")
+            speed = f" [dim]({tps:.1f} tok/s)[/dim]" if tps > 0 else ""
+            self.console.print(Panel(Text(reason, style="white"), title=f"[bold {style}]Критик: {label}[/bold {style}]{speed}", border_style=style, padding=(0, 1)))
+    def final_answer(self, answer: str, run_file: Path, elapsed_s: float, steps_done: int, model: str = "") -> None:
+        if self.quiet:
+            print(answer)
+            return
         self.console.print()
-        render_markdown_panel(self.console, f"[bold green]Результат[/bold green] · {steps_done} шагов · {elapsed_s:.1f}с", answer, style="bright_green", subtitle=f"[dim]лог: {run_file}[/dim]")
-
+        model_tag = f" · [cyan]{model}[/cyan]" if model else ""
+        render_markdown_panel(self.console, f"[bold green]Результат[/bold green] · {steps_done} шагов · {elapsed_s:.1f}с{model_tag}", answer, style="bright_green", subtitle=f"[dim]лог: {run_file}[/dim]")
     def info(self, msg: str) -> None:
         self.console.print(f"[cyan]{msg}[/cyan]")
-
     def error(self, msg: str) -> None:
         self.console.print(f"[bold red]Ошибка:[/bold red] {msg}")
