@@ -1,6 +1,7 @@
 from __future__ import annotations
 from pathlib import Path
 import pytest
+from rich.console import Console
 from agent_cli.report import render_markdown_report
 from agent_cli.ui import AgentUI
 
@@ -8,6 +9,7 @@ def test_result_header_and_report_include_model_and_avg_tps(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ui = AgentUI()
+    ui.console = Console(width=140)
     ui.final_answer(
         "проверено",
         tmp_path / "run.json",
