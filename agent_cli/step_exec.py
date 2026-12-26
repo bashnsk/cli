@@ -6,11 +6,12 @@ from .ollama_client import OllamaClient
 from .prompts import PLANNER_PROMPT
 from .tools import ToolResult, run_tool
 
+KNOWN_TOOLS = {"bash", "read_file", "write_file", "search_text", "search_kb", "web_search", "web_fetch"}
 FINALIZE_NOTE = (
     "Лимит шагов исчерпан. Инструменты отключены. "
     "Верни СТРОГО JSON {\"action\": \"final\", \"thought\": \"итог\", \"answer\": \"ответ в Markdown по фактам\"}."
 )
-SCHEMA_HINT = "Укажи tool и args, например: {\"action\":\"tool\",\"tool\":\"bash\",\"args\":{\"command\":\"emerge --info\"}}."
+SCHEMA_HINT = f"Допустимые tool: {', '.join(sorted(KNOWN_TOOLS))}. Пример: {{\"action\":\"tool\",\"tool\":\"bash\",\"args\":{{\"command\":\"emerge --info\"}}}}."
 
 def call_signature(name: str, args: dict[str, Any]) -> str:
     return f"{name}:{sorted(args.items())}"
@@ -25,11 +26,13 @@ def prompt_confirm(cfg: AgentConfig, console: Any, cmd: str, reasons: list[str])
     return ans in {"y", "yes", "д", "да"}
 
 def execute_guarded_tool(name: str, args: dict[str, Any], cfg: AgentConfig, timeout: int, confirm_fn: Any, kb: LocalKnowledgeBase, client: OllamaClient, seen: set[str]) -> ToolResult:
+    if name not in KNOWN_TOOLS and isinstance(args.get("command"), str) and args["command"].strip():
+        name, args = "bash", {"command": args["command"].strip()}
     sig = call_signature(name, args)
     if sig in seen:
         return ToolResult(False, f"заблокирован повтор {name or 'пустого вызова'}", f"Не повторяй этот вызов. {SCHEMA_HINT}", sig)
     seen.add(sig)
-    if not name or not args:
+    if name not in KNOWN_TOOLS or not args:
         return ToolResult(False, f"неполный вызов: {name or 'без имени'}", SCHEMA_HINT, sig)
     return run_tool(name, args, cfg.workdir, timeout=timeout, max_chars=cfg.max_output_chars, confirm_fn=confirm_fn, kb=kb, client=client, proxy=cfg.proxy)
 
@@ -54,7 +57,8 @@ def finalize_if_needed(task: str, model: str, verified: list[dict[str, str]], as
     facts, last_cand, last_reason = _dedupe_verified(verified), "", ""
     for _ in range(2):
         forced, _ = ask_json(model, PLANNER_PROMPT, {"task": task, "note": FINALIZE_NOTE, "verified_steps": facts}, "[cyan]Финальная сводка по собранным фактам[/cyan]", "cyan", 0.1)
-        if cand := str(forced.get("answer") or "").strip():
+        texts = [v.strip() for k, v in forced.items() if k not in {"action", "tool"} and isinstance(v, str) and v.strip()]
+        if cand := str(forced.get("answer") or forced.get("thought") or (max(texts, key=len) if texts else "")).strip():
             ok, reason = review_fn(task, facts, cand)
             if ok:
                 return cand
