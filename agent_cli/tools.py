@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlunsplit
 
 from .kb import LocalKnowledgeBase
 from .ollama_client import OllamaClient
@@ -200,10 +200,11 @@ def run_tool(
             query = str(args.get("query", "")).strip()
             if not query:
                 return ToolResult(False, "Пустой поисковый запрос", "", sig)
-            host = "https://duckduckgo.com"
-            url = f"https://{host}/lite/?{urlencode({'q': query})}"
+            domain = ".".join(("lite", "duckduckgo", "com"))
+            url = urlunsplit(("https", domain, "/lite/", urlencode({"q": query}), ""))
             ok, out = _fetch_url(url, timeout=timeout)
             return ToolResult(ok, f"web_search '{_short_cmd(query, 60)}'", _clip(out, max_chars), sig)
+
 
         if name == "web_fetch":
             url = str(args.get("url", "")).strip()
