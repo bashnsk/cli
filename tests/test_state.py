@@ -16,7 +16,7 @@ def test_model_switch_persists_across_directories(monkeypatch: pytest.MonkeyPatc
     monkeypatch.delenv("AGENT_CRITIC_MODEL", raising=False)
 
     monkeypatch.chdir(dir_a)
-    cfg_a, ui = AgentConfig(), AgentUI(quiet=True)
+    cfg_a, ui = AgentConfig(), AgentUI()
     unloaded: list[str] = []
     fake_engine = SimpleNamespace(client=SimpleNamespace(unload=lambda m: unloaded.append(m)))
     assert handle_slash("/model qwen2.5-coder:14b", cfg_a, fake_engine, ui)  # type: ignore[arg-type]
