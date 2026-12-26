@@ -97,13 +97,26 @@ class AgentUI:
             )
         self.console.print(table)
 
-    def step_tool(self, step: int, max_steps: int, tool: str, thought: str, ok: bool, summary: str, tps: float) -> None:
+    def step_tool(
+        self,
+        step: int,
+        max_steps: int,
+        tool: str,
+        thought: str,
+        ok: bool,
+        summary: str,
+        tps: float,
+        detail: str = "",
+    ) -> None:
         badge = "[bold green]OK[/bold green]" if ok else "[bold red]FAIL[/bold red]"
         speed = f"[dim]{tps:.1f} tok/s[/dim]" if tps > 0 else ""
         body = Text()
         if thought:
             body.append(f"{thought}\n", style="italic dim")
         body.append(f"→ {summary}", style="green" if ok else "red")
+        if not ok and detail:
+            first_line = detail.strip().splitlines()[0][:180]
+            body.append(f"\n  причина: {first_line}", style="dim red")
         self.console.print(
             Panel(
                 body,
@@ -112,6 +125,7 @@ class AgentUI:
                 padding=(0, 1),
             )
         )
+
 
     def critic_verdict(self, approved: bool, reason: str, tps: float) -> None:
         style = "green" if approved else "magenta"

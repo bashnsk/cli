@@ -20,15 +20,19 @@ PLANNER_PROMPT = """Ты универсальный автономный ИИ-а
 - write_file: {"path": "путь", "content": "полное содержимое"}
 - search_text: {"pattern": "regex", "path": "."}
 - search_kb: {"query": "смысловой запрос по локальным проектам и заметкам", "top_k": 5}
+- web_search: {"query": "поисковый запрос в интернет через lynx"}
+- web_fetch: {"url": "https://..."}
 
 Отвечай СТРОГО одним JSON-объектом:
 1) Для вызова инструмента:
 {"action": "tool", "thought": "краткая цель шага", "tool": "bash", "args": {"command": "..."}}
 2) Для финального ответа (только когда есть реальные факты из вывода инструментов или задача чисто текстовая):
-{"action": "final", "thought": "итог проверки", "answer": "подробный ответ в Markdown с точными данными из инструментов"}
+{"action": "final", "thought": "итог проверки", "answer": "подробный ответ в Markdown с точными данными и кликабельными ссылками [название](url)"}
 
 Правила:
-- Не выдумывай числа, пути, статусы или содержимое файлов: сначала проверь инструментом.
+- Не выдумывай числа, пути, статусы, URL или свежие факты: сначала проверь инструментом.
+- Для свежей информации из сети сначала вызывай web_search, затем при необходимости web_fetch по найденному URL.
+- Если web_search или web_fetch упал, не повторяй тот же вызов: переключись на другой инструмент (например, bash с curl к открытому API вроде wttr.in или https://open-meteo.com).
 - Никогда не повторяй ветки из списка запрещённых тупиков (dead_ends); ищи альтернативный способ.
 - Отвечай на русском языке."""
 
@@ -40,7 +44,6 @@ CRITIC_PROMPT = """Ты строгий технический критик.
 {"approved": true, "reason": "краткое обоснование"}
 или
 {"approved": false, "reason": "каких именно фактов не хватает и чем их проверить"}"""
-
 
 class AgentEngine:
     def __init__(self, cfg: AgentConfig, ui: AgentUI) -> None:
@@ -143,12 +146,19 @@ class AgentEngine:
                 client=self.client,
             )
             self.ui.step_tool(
-                step, self.cfg.max_steps, tool_name, thought, res.ok, res.summary, stats["tok_per_s"]
+                step,
+                self.cfg.max_steps,
+                tool_name,
+                thought,
+                res.ok,
+                res.summary,
+                stats["tok_per_s"],
+                detail=res.output,
             )
             if res.ok:
                 verified_steps.append({"tool": res.summary, "output": res.output})
             else:
-                ban = f"Запрет ({res.summary}): {res.output[:140]}"
+                ban = f"Запрет повторного вызова {res.signature} ({res.summary}): {res.output[:140]}"
                 if ban not in dead_ends:
                     dead_ends.append(ban)
 
