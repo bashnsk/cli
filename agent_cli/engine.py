@@ -31,11 +31,18 @@ class AgentEngine:
         ok, reason = bool(verdict.get("approved", False)), str(verdict.get("reason", "")).strip() or "Без комментария"
         self.ui.critic_verdict(ok, reason, c_stats["tok_per_s"])
         return ok, reason
+    def _confirm(self, cmd: str, reasons: list[str]) -> bool:
+        if self.cfg.auto_approve:
+            return True
+        ans = self.ui.console.input(f"[red]Опасная команда ({', '.join(reasons)}):[/red] {cmd}\n[yellow]Выполнить? [y=да / a=все в сессии / N=нет]: [/yellow]").strip().lower()
+        if ans in {"a", "all", "все", "всё"}:
+            self.cfg.auto_approve = True
+            return True
+        return ans in {"y", "yes", "д", "да"}
     def run(self, task: str) -> Path:
         started, stamp = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None
         verified, dead_ends, blocked, final_text, timed_out = [], [], set(), "", False
-        confirm_cb = None if self.cfg.auto_approve else self.ui.confirm_command
         self.ui.task_header(task)
         for step in range(1, self.cfg.max_steps + 1):
             if deadline is not None and time.monotonic() >= deadline:
@@ -54,7 +61,7 @@ class AgentEngine:
                 continue
             step_timeout = self.cfg.cmd_timeout if deadline is None else max(1, min(self.cfg.cmd_timeout, int(deadline - time.monotonic())))
             t_name, t_args = str(decision.get("tool", "")).strip(), (decision.get("args") if isinstance(decision.get("args"), dict) else {})
-            res = execute_guarded_tool(t_name, t_args, self.cfg, step_timeout, confirm_cb, self.kb, self.client, blocked)
+            res = execute_guarded_tool(t_name, t_args, self.cfg, step_timeout, self._confirm, self.kb, self.client, blocked)
             self.ui.step_tool(step, self.cfg.max_steps, t_name, thought, res.ok, res.summary, stats["tok_per_s"], detail=res.output)
             if res.ok:
                 verified.append({"tool": res.summary, "output": res.output})
