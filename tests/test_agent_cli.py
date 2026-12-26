@@ -76,6 +76,6 @@ def test_web_search_builds_clean_url(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert res.ok
     parts = urlsplit(seen[0])
     assert parts.scheme == "https"
-    assert parts.netloc == "https://duckduckgo.com"
+    assert parts.netloc == ".".join(("lite", "duckduckgo", "com"))
     assert parts.path == "/lite/"
     assert parse_qs(parts.query) == {"q": ["погода в Сочи"]}
