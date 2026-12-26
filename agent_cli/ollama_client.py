@@ -1,10 +1,11 @@
 from __future__ import annotations
-import json, time
+import json, re, time
 from collections.abc import Callable
 from typing import Any
 import httpx
 from .json_utils import extract_json as _extract_json
 __all__ = ["OllamaClient", "_extract_json"]
+_LOOP_RE = re.compile(r"(.{4,30}?)\1{5,}", re.DOTALL)
 class OllamaClient:
     """Последовательный клиент Ollama: не более одной активной модели в VRAM."""
     def __init__(self, base_url: str, timeout: float = 300.0) -> None:
@@ -35,15 +36,18 @@ class OllamaClient:
                 if delta := chunk.get("message", {}).get("content", ""):
                     parts.append(delta)
                     tokens += 1
+                    text = "".join(parts)
                     if on_token is not None:
-                        on_token("".join(parts), tokens, tokens / max(0.05, time.monotonic() - t0))
+                        on_token(text, tokens, tokens / max(0.05, time.monotonic() - t0))
+                    if tokens >= 40 and tokens % 20 == 0 and _LOOP_RE.search(text[-240:]):
+                        break
                 if chunk.get("done"):
                     eval_count, eval_ns = int(chunk.get("eval_count") or tokens), int(chunk.get("eval_duration") or 0)
-        return "".join(parts), eval_count, eval_ns
+        return "".join(parts), eval_count or tokens, eval_ns
     def chat_json(self, model: str, messages: list[dict[str, str]], num_ctx: int | None = None, temperature: float = 0.2, on_token: Callable[[str, int, float], None] | None = None, retries: int = 2) -> tuple[dict[str, Any], dict[str, Any]]:
         self.ensure_single_model(model)
         dialog, last_err = list(messages), None
-        opts: dict[str, Any] = {"temperature": temperature}
+        opts: dict[str, Any] = {"temperature": temperature, "repeat_penalty": 1.15, "num_predict": 2048}
         if num_ctx is not None:
             opts["num_ctx"] = num_ctx
         for attempt in range(retries + 1):
@@ -55,7 +59,7 @@ class OllamaClient:
             except ValueError as exc:
                 last_err = exc
                 if attempt < retries:
-                    dialog.extend([{"role": "assistant", "content": raw[:1200]}, {"role": "user", "content": "Верни СТРОГО один валидный JSON-объект, экранируя переводы строк как \\n."}])
+                    dialog.extend([{"role": "assistant", "content": raw[:600]}, {"role": "user", "content": "Верни СТРОГО один валидный JSON-объект без повторов слов, экранируя переводы строк как \\n."}])
         raise last_err  # type: ignore[misc]
     def embed_texts(self, model: str, texts: list[str]) -> list[list[float]]:
         self.ensure_single_model(model)
