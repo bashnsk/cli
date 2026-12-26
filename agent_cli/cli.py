@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from pathlib import Path
+from typing import Any
 
 from .config import AgentConfig
 from .engine import AgentEngine
@@ -22,7 +25,60 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--max-steps", type=int, help="Максимум шагов (по умолчанию 12)")
     parser.add_argument("-y", "--yes", action="store_true", help="Не спрашивать подтверждение опасных команд")
     parser.add_argument("--reindex", action="store_true", help="Обновить локальный индекс nomic-embed-text")
+    parser.add_argument(
+        "--kb-dir",
+        action="append",
+        dest="kb_dirs",
+        metavar="PATH",
+        help="Каталог для индексации базы знаний (можно указать несколько раз)",
+    )
     return parser.parse_args(argv)
+
+
+def _load_recent_runs(runs_dir: Path, limit: int = 10) -> list[dict[str, Any]]:
+    if not runs_dir.is_dir():
+        return []
+    files = sorted(runs_dir.glob("*.json"), reverse=True)[:limit]
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                rows.append(data)
+        except (json.JSONDecodeError, OSError):
+            continue
+    return rows
+
+
+def _handle_slash(prompt: str, cfg: AgentConfig, engine: AgentEngine, ui: AgentUI) -> bool:
+    parts = prompt.split()
+    cmd = parts[0].lower()
+
+    if cmd == "/history":
+        limit = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
+        ui.show_history(_load_recent_runs(cfg.runs_dir, limit=max(1, min(50, limit))))
+        return True
+
+    if cmd == "/model":
+        if len(parts) == 1:
+            ui.info(f"Модель: {cfg.model} | Критик: {cfg.active_critic_model}")
+            return True
+        if parts[1].lower() == "critic" and len(parts) >= 3:
+            target = parts[2].strip()
+            old_critic = cfg.active_critic_model
+            cfg.critic_model = "" if target.lower() == "same" else target
+            if old_critic != cfg.active_critic_model and old_critic != cfg.model:
+                engine.client.unload(old_critic)
+            ui.info(f"Критик переключён на: {cfg.active_critic_model}")
+            return True
+        new_model = parts[1].strip()
+        if new_model != cfg.model:
+            engine.client.unload(cfg.model)
+            cfg.model = new_model
+        ui.info(f"Основная модель: {cfg.model} | Критик: {cfg.active_critic_model}")
+        return True
+
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg.num_ctx = args.ctx
     if args.max_steps:
         cfg.max_steps = args.max_steps
+    if args.kb_dirs:
+        cfg.kb_roots = [Path(p).expanduser() for p in args.kb_dirs]
     cfg.auto_approve = bool(args.yes)
 
     ui = AgentUI()
@@ -52,7 +110,9 @@ def main(argv: list[str] | None = None) -> int:
             engine.run(inline_task)
             return 0
 
-        ui.console.print("[dim]Интерактивный режим. Введите задачу или 'exit' для выхода.[/dim]")
+        ui.console.print(
+            "[dim]Интерактивный режим. Команды: /history, /model, 'exit' для выхода.[/dim]"
+        )
         while True:
             try:
                 prompt = ui.console.input("\n[bold cyan]agent>[/bold cyan] ").strip()
@@ -63,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if prompt.lower() in {"exit", "quit", "q"}:
                 break
+            if prompt.startswith("/") and _handle_slash(prompt, cfg, engine, ui):
+                continue
             engine.run(prompt)
         return 0
     except Exception as exc:

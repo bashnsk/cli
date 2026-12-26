@@ -7,6 +7,16 @@ from pathlib import Path
 BASE_DIR = Path("/home/bash/NVMe4Tb/_AI/agents/cli_agent")
 
 
+def _default_kb_roots() -> list[Path]:
+    raw = os.getenv("AGENT_KB_DIRS", "").strip()
+    if raw:
+        return [Path(p).expanduser() for p in raw.split(os.pathsep) if p.strip()]
+    return [
+        Path("/home/bash/NVMe4Tb/_AI/agents"),
+        Path("/home/bash/NVMe4Tb/_AI/universal_agent"),
+    ]
+
+
 @dataclass
 class AgentConfig:
     ollama_url: str = field(
@@ -33,12 +43,7 @@ class AgentConfig:
     kb_index_path: Path = field(
         default_factory=lambda: Path(os.getenv("AGENT_KB_INDEX", str(BASE_DIR / "kb_index.json")))
     )
-    kb_roots: list[Path] = field(
-        default_factory=lambda: [
-            Path("/home/bash/NVMe4Tb/_AI/agents"),
-            Path("/home/bash/NVMe4Tb/_AI/universal_agent"),
-        ]
-    )
+    kb_roots: list[Path] = field(default_factory=_default_kb_roots)
     workdir: Path = field(default_factory=Path.cwd)
 
     @property

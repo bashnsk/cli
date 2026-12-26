@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from rich.console import Console
 from rich.live import Live
@@ -75,6 +75,27 @@ class AgentUI:
         except (EOFError, KeyboardInterrupt):
             return False
         return ans in {"y", "yes", "д", "да"}
+
+    def show_history(self, items: list[dict[str, Any]]) -> None:
+        if not items:
+            self.info("История запусков пока пуста.")
+            return
+        table = Table(title="Последние запуски", border_style="bright_blue")
+        table.add_column("Время", style="cyan", no_wrap=True)
+        table.add_column("Модель", style="green")
+        table.add_column("Шаги", justify="right")
+        table.add_column("Задача", style="white")
+        for row in items:
+            task_preview = str(row.get("task", "")).replace("\n", " ")
+            if len(task_preview) > 64:
+                task_preview = task_preview[:61] + "..."
+            table.add_row(
+                str(row.get("timestamp", "")),
+                str(row.get("model", "")),
+                str(len(row.get("verified_steps", []))),
+                task_preview,
+            )
+        self.console.print(table)
 
     def step_tool(self, step: int, max_steps: int, tool: str, thought: str, ok: bool, summary: str, tps: float) -> None:
         badge = "[bold green]OK[/bold green]" if ok else "[bold red]FAIL[/bold red]"
