@@ -45,17 +45,17 @@ CRITIC_PROMPT = """Ты строгий технический критик.
 или
 {"approved": false, "reason": "каких именно фактов не хватает и чем их проверить"}"""
 
-def _render_markdown_report(record: dict[str, Any]) -> str:
+def render_markdown_report(record: dict[str, Any]) -> str:
     steps_md = "\n".join(
         f"- `{item.get('tool', '')}`" for item in record.get("verified_steps", [])
     ) or "- (инструменты не вызывались)"
     return (
-        f"# Отчёт запуска {record['timestamp']}\n\n"
-        f"- **Задача:** {record['task']}\n"
-        f"- **Модель:** `{record['model']}` (критик: `{record['critic_model']}`)\n"
-        f"- **Время выполнения:** {record['elapsed_seconds']} с\n\n"
+        f"# Отчёт запуска {record.get('timestamp', '')}\n\n"
+        f"- **Задача:** {record.get('task', '')}\n"
+        f"- **Модель:** `{record.get('model', '')}` (критик: `{record.get('critic_model', '')}`)\n"
+        f"- **Время выполнения:** {record.get('elapsed_seconds', 0)} с\n\n"
         f"## Проверенные шаги\n\n{steps_md}\n\n"
-        f"## Итоговый ответ\n\n{record['answer']}\n"
+        f"## Итоговый ответ\n\n{record.get('answer', '')}\n"
     )
 
 class AgentEngine:
@@ -79,6 +79,7 @@ class AgentEngine:
 
     def run(self, task: str) -> Path:
         started = time.monotonic()
+        deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         self.cfg.runs_dir.mkdir(parents=True, exist_ok=True)
         run_file = self.cfg.runs_dir / f"{stamp}.json"
@@ -87,11 +88,16 @@ class AgentEngine:
         verified_steps: list[dict[str, str]] = []
         dead_ends: list[str] = []
         final_text = ""
+        timed_out = False
         confirm_cb = None if self.cfg.auto_approve else self.ui.confirm_command
 
         self.ui.task_header(task)
 
         for step in range(1, self.cfg.max_steps + 1):
+            if deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+                break
+
             context_payload = {
                 "task": task,
                 "workdir": str(self.cfg.workdir),
@@ -147,13 +153,22 @@ class AgentEngine:
                 dead_ends.append(f"Отклонённый ответ без фактов: {reason[:160]}")
                 continue
 
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    break
+                step_timeout = max(1, min(self.cfg.cmd_timeout, int(remaining)))
+            else:
+                step_timeout = self.cfg.cmd_timeout
+
             tool_name = str(decision.get("tool", "")).strip()
             tool_args = decision.get("args") if isinstance(decision.get("args"), dict) else {}
             res = run_tool(
                 tool_name,
                 tool_args,
                 self.cfg.workdir,
-                timeout=self.cfg.cmd_timeout,
+                timeout=step_timeout,
                 max_chars=self.cfg.max_output_chars,
                 confirm_fn=confirm_cb,
                 kb=self.kb,
@@ -177,10 +192,16 @@ class AgentEngine:
                     dead_ends.append(ban)
 
         if not final_text:
-            final_text = (
-                "Не удалось получить подтверждённый критиком итог за отведённые шаги.\n\n"
-                f"Собрано успешных шагов: **{len(verified_steps)}**."
-            )
+            if timed_out:
+                final_text = (
+                    f"Достигнут общий лимит времени задачи (**{self.cfg.task_timeout:g} с**).\n\n"
+                    f"Собрано успешных шагов: **{len(verified_steps)}**."
+                )
+            else:
+                final_text = (
+                    "Не удалось получить подтверждённый критиком итог за отведённые шаги.\n\n"
+                    f"Собрано успешных шагов: **{len(verified_steps)}**."
+                )
 
         elapsed = time.monotonic() - started
         record: dict[str, Any] = {
@@ -194,6 +215,6 @@ class AgentEngine:
             "answer": final_text,
         }
         run_file.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        report_file.write_text(_render_markdown_report(record), encoding="utf-8")
+        report_file.write_text(render_markdown_report(record), encoding="utf-8")
         self.ui.final_answer(final_text, run_file, elapsed, len(verified_steps))
         return run_file

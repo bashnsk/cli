@@ -12,7 +12,6 @@ from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 
-
 class AgentUI:
     def __init__(self) -> None:
         self.console = Console()
@@ -80,22 +79,37 @@ class AgentUI:
         if not items:
             self.info("История запусков пока пуста.")
             return
-        table = Table(title="Последние запуски", border_style="bright_blue")
+        table = Table(
+            title="Последние запуски (/history show <#>)",
+            border_style="bright_blue",
+        )
+        table.add_column("#", justify="right", style="bold yellow", no_wrap=True)
         table.add_column("Время", style="cyan", no_wrap=True)
         table.add_column("Модель", style="green")
         table.add_column("Шаги", justify="right")
         table.add_column("Задача", style="white")
-        for row in items:
+        for idx, row in enumerate(items, start=1):
             task_preview = str(row.get("task", "")).replace("\n", " ")
-            if len(task_preview) > 64:
-                task_preview = task_preview[:61] + "..."
+            if len(task_preview) > 60:
+                task_preview = task_preview[:57] + "..."
             table.add_row(
+                str(idx),
                 str(row.get("timestamp", "")),
                 str(row.get("model", "")),
                 str(len(row.get("verified_steps", []))),
                 task_preview,
             )
         self.console.print(table)
+
+    def show_report(self, title: str, markdown_text: str) -> None:
+        self.console.print(
+            Panel(
+                Markdown(markdown_text),
+                title=f"[bold cyan]{title}[/bold cyan]",
+                border_style="bright_blue",
+                padding=(1, 2),
+            )
+        )
 
     def step_tool(
         self,
@@ -125,7 +139,6 @@ class AgentUI:
                 padding=(0, 1),
             )
         )
-
 
     def critic_verdict(self, approved: bool, reason: str, tps: float) -> None:
         style = "green" if approved else "magenta"

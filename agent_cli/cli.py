@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import AgentConfig
-from .engine import AgentEngine
+from .engine import AgentEngine, render_markdown_report
 from .ui import AgentUI
-
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -23,6 +22,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--ctx", type=int, help="Размер контекста num_ctx (по умолчанию 16384)")
     parser.add_argument("--max-steps", type=int, help="Максимум шагов (по умолчанию 12)")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        help="Общий лимит времени на одну задачу в секундах",
+    )
     parser.add_argument("-y", "--yes", action="store_true", help="Не спрашивать подтверждение опасных команд")
     parser.add_argument("--reindex", action="store_true", help="Обновить локальный индекс nomic-embed-text")
     parser.add_argument(
@@ -33,7 +37,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Каталог для индексации базы знаний (можно указать несколько раз)",
     )
     return parser.parse_args(argv)
-
 
 def _load_recent_runs(runs_dir: Path, limit: int = 10) -> list[dict[str, Any]]:
     if not runs_dir.is_dir():
@@ -49,12 +52,34 @@ def _load_recent_runs(runs_dir: Path, limit: int = 10) -> list[dict[str, Any]]:
             continue
     return rows
 
+def _show_history_entry(runs_dir: Path, index: int, ui: AgentUI) -> None:
+    if index < 1:
+        ui.error("Номер запуска должен быть >= 1.")
+        return
+    rows = _load_recent_runs(runs_dir, limit=max(10, index))
+    if index > len(rows):
+        ui.error(f"Запуск #{index} не найден (доступно: {len(rows)}).")
+        return
+    entry = rows[index - 1]
+    stamp = str(entry.get("timestamp", "")).strip()
+    md_path = runs_dir / f"{stamp}.md"
+    if stamp and md_path.is_file():
+        md_text = md_path.read_text(encoding="utf-8", errors="replace")
+    else:
+        md_text = render_markdown_report(entry)
+    ui.show_report(f"Отчёт #{index} · {stamp or 'без метки'}", md_text)
 
 def _handle_slash(prompt: str, cfg: AgentConfig, engine: AgentEngine, ui: AgentUI) -> bool:
     parts = prompt.split()
     cmd = parts[0].lower()
 
     if cmd == "/history":
+        if len(parts) >= 2 and parts[1].lower() == "show":
+            if len(parts) < 3 or not parts[2].isdigit():
+                ui.error("Использование: /history show <номер>")
+                return True
+            _show_history_entry(cfg.runs_dir, int(parts[2]), ui)
+            return True
         limit = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
         ui.show_history(_load_recent_runs(cfg.runs_dir, limit=max(1, min(50, limit))))
         return True
@@ -80,7 +105,6 @@ def _handle_slash(prompt: str, cfg: AgentConfig, engine: AgentEngine, ui: AgentU
 
     return False
 
-
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     cfg = AgentConfig()
@@ -92,6 +116,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg.num_ctx = args.ctx
     if args.max_steps:
         cfg.max_steps = args.max_steps
+    if args.timeout is not None:
+        if args.timeout <= 0:
+            raise SystemExit("--timeout должен быть положительным числом секунд.")
+        cfg.task_timeout = args.timeout
     if args.kb_dirs:
         cfg.kb_roots = [Path(p).expanduser() for p in args.kb_dirs]
     cfg.auto_approve = bool(args.yes)
@@ -111,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         ui.console.print(
-            "[dim]Интерактивный режим. Команды: /history, /model, 'exit' для выхода.[/dim]"
+            "[dim]Интерактивный режим. Команды: /history, /history show <#>, /model, 'exit' для выхода.[/dim]"
         )
         while True:
             try:
@@ -132,7 +160,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         engine.close()
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

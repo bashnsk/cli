@@ -6,7 +6,6 @@ from pathlib import Path
 
 BASE_DIR = Path("/home/bash/NVMe4Tb/_AI/agents/cli_agent")
 
-
 def _default_kb_roots() -> list[Path]:
     raw = os.getenv("AGENT_KB_DIRS", "").strip()
     if raw:
@@ -16,6 +15,12 @@ def _default_kb_roots() -> list[Path]:
         Path("/home/bash/NVMe4Tb/_AI/universal_agent"),
     ]
 
+def _default_task_timeout() -> float | None:
+    raw = os.getenv("AGENT_TASK_TIMEOUT", "").strip()
+    if not raw:
+        return None
+    val = float(raw)
+    return val if val > 0 else None
 
 @dataclass
 class AgentConfig:
@@ -35,6 +40,7 @@ class AgentConfig:
     )
     max_steps: int = field(default_factory=lambda: int(os.getenv("AGENT_MAX_STEPS", "12")))
     cmd_timeout: int = field(default_factory=lambda: int(os.getenv("AGENT_CMD_TIMEOUT", "45")))
+    task_timeout: float | None = field(default_factory=_default_task_timeout)
     max_output_chars: int = 8000
     auto_approve: bool = False
     runs_dir: Path = field(

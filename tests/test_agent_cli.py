@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from agent_cli.cli import _show_history_entry, parse_args
 from agent_cli.ollama_client import _extract_json
 from agent_cli.safety import detect_danger
 from agent_cli.tools import _strip_html, run_tool
+from agent_cli.ui import AgentUI
 
 
 def test_detect_danger_flags_destructive_commands() -> None:
@@ -79,3 +82,29 @@ def test_web_search_builds_clean_url(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert parts.netloc == ".".join(("lite", "duckduckgo", "com"))
     assert parts.path == "/lite/"
     assert parse_qs(parts.query) == {"q": ["погода в Сочи"]}
+
+
+def test_parse_timeout_and_history_show(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = parse_args(["--timeout", "30", "проверка"])
+    assert args.timeout == 30.0
+
+    stamp = "2026-12-26_19-00-00"
+    (tmp_path / f"{stamp}.json").write_text(
+        json.dumps(
+            {
+                "timestamp": stamp,
+                "task": "тестовая задача",
+                "model": "qwen3.5:9b",
+                "critic_model": "qwen3.5:9b",
+                "elapsed_seconds": 1.5,
+                "verified_steps": [],
+                "answer": "готовый отчёт",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / f"{stamp}.md").write_text("# Тест\n\nготовый отчёт\n", encoding="utf-8")
+    _show_history_entry(tmp_path, 1, AgentUI())
+    out = capsys.readouterr().out
+    assert "готовый отчёт" in out
