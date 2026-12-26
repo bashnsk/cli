@@ -34,6 +34,7 @@ class AgentConfig:
     embed_model: str = field(
         default_factory=lambda: os.getenv("AGENT_EMBED_MODEL", "nomic-embed-text:latest")
     )
+    proxy: str = field(default_factory=lambda: os.getenv("AGENT_PROXY", "").strip())
     num_ctx: int = field(default_factory=lambda: int(os.getenv("AGENT_NUM_CTX", "16384")))
     temperature: float = field(
         default_factory=lambda: float(os.getenv("AGENT_TEMPERATURE", "0.2"))

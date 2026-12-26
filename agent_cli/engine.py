@@ -173,6 +173,7 @@ class AgentEngine:
                 confirm_fn=confirm_cb,
                 kb=self.kb,
                 client=self.client,
+                proxy=self.cfg.proxy,
             )
             self.ui.step_tool(
                 step,

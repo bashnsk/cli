@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from agent_cli.cli import _show_history_entry, parse_args
+from agent_cli.cli import _export_latest_report, _show_history_entry, parse_args
 from agent_cli.ollama_client import _extract_json
 from agent_cli.safety import detect_danger
 from agent_cli.tools import _strip_html, run_tool
@@ -67,26 +67,38 @@ def test_danger_confirmation_rejection(tmp_path: Path) -> None:
     assert "отклонён" in res.summary
 
 
-def test_web_search_builds_clean_url(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    seen: list[str] = []
+def test_web_search_builds_clean_url_and_passes_proxy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[tuple[str, str]] = []
 
-    def fake_fetch(url: str, timeout: int) -> tuple[bool, str]:
-        seen.append(url)
+    def fake_fetch(url: str, timeout: int, proxy: str = "") -> tuple[bool, str]:
+        seen.append((url, proxy))
         return True, "ok"
 
     monkeypatch.setattr("agent_cli.tools._fetch_url", fake_fetch)
-    res = run_tool("web_search", {"query": "погода в Сочи"}, tmp_path)
+    res = run_tool(
+        "web_search",
+        {"query": "погода в Сочи"},
+        tmp_path,
+        proxy="socks5h://127.0.0.1:1080",
+    )
     assert res.ok
-    parts = urlsplit(seen[0])
+    url, seen_proxy = seen[0]
+    parts = urlsplit(url)
     assert parts.scheme == "https"
     assert parts.netloc == ".".join(("lite", "duckduckgo", "com"))
     assert parts.path == "/lite/"
     assert parse_qs(parts.query) == {"q": ["погода в Сочи"]}
+    assert seen_proxy == "socks5h://127.0.0.1:1080"
 
 
-def test_parse_timeout_and_history_show(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    args = parse_args(["--timeout", "30", "проверка"])
+def test_parse_timeout_proxy_and_history_export(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = parse_args(["--timeout", "30", "--proxy", "http://127.0.0.1:8080", "проверка"])
     assert args.timeout == 30.0
+    assert args.proxy == "http://127.0.0.1:8080"
 
     stamp = "2026-12-26_19-00-00"
     (tmp_path / f"{stamp}.json").write_text(
@@ -108,3 +120,7 @@ def test_parse_timeout_and_history_show(tmp_path: Path, capsys: pytest.CaptureFi
     _show_history_entry(tmp_path, 1, AgentUI())
     out = capsys.readouterr().out
     assert "готовый отчёт" in out
+
+    exported = _export_latest_report(tmp_path, "out/report.md", tmp_path)
+    assert exported.is_file()
+    assert "готовый отчёт" in exported.read_text(encoding="utf-8")

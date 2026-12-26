@@ -27,6 +27,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         type=float,
         help="Общий лимит времени на одну задачу в секундах",
     )
+    parser.add_argument(
+        "--proxy",
+        help="HTTP/HTTPS/SOCKS прокси для web_search и web_fetch (либо переменная AGENT_PROXY)",
+    )
     parser.add_argument("-y", "--yes", action="store_true", help="Не спрашивать подтверждение опасных команд")
     parser.add_argument("--reindex", action="store_true", help="Обновить локальный индекс nomic-embed-text")
     parser.add_argument(
@@ -69,34 +73,64 @@ def _show_history_entry(runs_dir: Path, index: int, ui: AgentUI) -> None:
         md_text = render_markdown_report(entry)
     ui.show_report(f"Отчёт #{index} · {stamp or 'без метки'}", md_text)
 
+def _export_latest_report(runs_dir: Path, raw_target: str, workdir: Path) -> Path:
+    rows = _load_recent_runs(runs_dir, limit=1)
+    if not rows:
+        raise ValueError("Нет ни одного завершённого запуска для экспорта.")
+    entry = rows[0]
+    stamp = str(entry.get("timestamp", "")).strip()
+    md_path = runs_dir / f"{stamp}.md"
+    content = (
+        md_path.read_text(encoding="utf-8", errors="replace")
+        if stamp and md_path.is_file()
+        else render_markdown_report(entry)
+    )
+    target = Path(raw_target).expanduser()
+    out_path = target if target.is_absolute() else (workdir / target).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(content, encoding="utf-8")
+    return out_path
+
 def _handle_slash(prompt: str, cfg: AgentConfig, engine: AgentEngine, ui: AgentUI) -> bool:
-    parts = prompt.split()
+    parts = prompt.split(maxsplit=1)
     cmd = parts[0].lower()
 
+    if cmd == "/export":
+        if len(parts) < 2 or not parts[1].strip():
+            ui.error("Использование: /export <путь_к_файлу.md>")
+            return True
+        try:
+            saved = _export_latest_report(cfg.runs_dir, parts[1].strip(), cfg.workdir)
+            ui.info(f"Отчёт сохранён: {saved}")
+        except Exception as exc:
+            ui.error(str(exc))
+        return True
+
+    tokens = prompt.split()
     if cmd == "/history":
-        if len(parts) >= 2 and parts[1].lower() == "show":
-            if len(parts) < 3 or not parts[2].isdigit():
+        if len(tokens) >= 2 and tokens[1].lower() == "show":
+            if len(tokens) < 3 or not tokens[2].isdigit():
                 ui.error("Использование: /history show <номер>")
                 return True
-            _show_history_entry(cfg.runs_dir, int(parts[2]), ui)
+            _show_history_entry(cfg.runs_dir, int(tokens[2]), ui)
             return True
-        limit = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
+        limit = int(tokens[1]) if len(tokens) > 1 and tokens[1].isdigit() else 10
         ui.show_history(_load_recent_runs(cfg.runs_dir, limit=max(1, min(50, limit))))
         return True
 
     if cmd == "/model":
-        if len(parts) == 1:
+        if len(tokens) == 1:
             ui.info(f"Модель: {cfg.model} | Критик: {cfg.active_critic_model}")
             return True
-        if parts[1].lower() == "critic" and len(parts) >= 3:
-            target = parts[2].strip()
+        if tokens[1].lower() == "critic" and len(tokens) >= 3:
+            target = tokens[2].strip()
             old_critic = cfg.active_critic_model
             cfg.critic_model = "" if target.lower() == "same" else target
             if old_critic != cfg.active_critic_model and old_critic != cfg.model:
                 engine.client.unload(old_critic)
             ui.info(f"Критик переключён на: {cfg.active_critic_model}")
             return True
-        new_model = parts[1].strip()
+        new_model = tokens[1].strip()
         if new_model != cfg.model:
             engine.client.unload(cfg.model)
             cfg.model = new_model
@@ -120,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.timeout <= 0:
             raise SystemExit("--timeout должен быть положительным числом секунд.")
         cfg.task_timeout = args.timeout
+    if args.proxy is not None:
+        cfg.proxy = args.proxy.strip()
     if args.kb_dirs:
         cfg.kb_roots = [Path(p).expanduser() for p in args.kb_dirs]
     cfg.auto_approve = bool(args.yes)
@@ -139,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         ui.console.print(
-            "[dim]Интерактивный режим. Команды: /history, /history show <#>, /model, 'exit' для выхода.[/dim]"
+            "[dim]Интерактивный режим. Команды: /history, /history show <#>, /export <файл>, /model, 'exit'.[/dim]"
         )
         while True:
             try:

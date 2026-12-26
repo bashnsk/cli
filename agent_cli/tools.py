@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import shutil
 import subprocess
@@ -14,14 +15,12 @@ from .kb import LocalKnowledgeBase
 from .ollama_client import OllamaClient
 from .safety import detect_danger
 
-
 @dataclass
 class ToolResult:
     ok: bool
     summary: str
     output: str
     signature: str
-
 
 def _clip(text: str, limit: int) -> str:
     if len(text) <= limit:
@@ -30,15 +29,12 @@ def _clip(text: str, limit: int) -> str:
     tail = limit - head - 40
     return f"{text[:head]}\n... [обрезано {len(text) - limit} симв.] ...\n{text[-tail:]}"
 
-
 def _short_cmd(cmd: str, limit: int = 100) -> str:
     return cmd if len(cmd) <= limit else cmd[: limit - 3] + "..."
-
 
 def _resolve(workdir: Path, raw_path: str) -> Path:
     p = Path(raw_path).expanduser()
     return p if p.is_absolute() else (workdir / p).resolve()
-
 
 def _strip_html(raw: str) -> str:
     no_scripts = re.sub(r"<(script|style).*?>.*?</\1>", " ", raw, flags=re.DOTALL | re.IGNORECASE)
@@ -46,9 +42,16 @@ def _strip_html(raw: str) -> str:
     text = html.unescape(text)
     return re.sub(r"\s+", " ", text).strip()
 
-
-def _fetch_url(url: str, timeout: int) -> tuple[bool, str]:
+def _fetch_url(url: str, timeout: int, proxy: str = "") -> tuple[bool, str]:
     errors: list[str] = []
+    proxy_url = proxy.strip()
+    child_env = os.environ.copy()
+    if proxy_url:
+        child_env["http_proxy"] = proxy_url
+        child_env["https_proxy"] = proxy_url
+        child_env["HTTP_PROXY"] = proxy_url
+        child_env["HTTPS_PROXY"] = proxy_url
+
     lynx = shutil.which("lynx")
     if lynx:
         cmd = [
@@ -68,6 +71,7 @@ def _fetch_url(url: str, timeout: int) -> tuple[bool, str]:
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            env=child_env,
         )
         out = (proc.stdout or "").strip()
         if proc.returncode == 0 and out:
@@ -78,13 +82,18 @@ def _fetch_url(url: str, timeout: int) -> tuple[bool, str]:
 
     curl = shutil.which("curl")
     if curl:
+        curl_cmd = [curl, "-fsSL", "--max-time", str(min(20, timeout)), "-A", "Mozilla/5.0"]
+        if proxy_url:
+            curl_cmd.extend(["--proxy", proxy_url])
+        curl_cmd.append(url)
         proc = subprocess.run(
-            [curl, "-fsSL", "--max-time", str(min(20, timeout)), "-A", "Mozilla/5.0", url],
+            curl_cmd,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            env=child_env,
         )
         raw = (proc.stdout or "").strip()
         if proc.returncode == 0 and raw:
@@ -93,7 +102,6 @@ def _fetch_url(url: str, timeout: int) -> tuple[bool, str]:
         errors.append(f"curl: {(proc.stderr or f'exit={proc.returncode}').strip()[:200]}")
 
     return False, "; ".join(errors) or "не удалось загрузить URL"
-
 
 def run_tool(
     name: str,
@@ -104,6 +112,7 @@ def run_tool(
     confirm_fn: Callable[[str, list[str]], bool] | None = None,
     kb: LocalKnowledgeBase | None = None,
     client: OllamaClient | None = None,
+    proxy: str = "",
 ) -> ToolResult:
     sig = f"{name}:{sorted(args.items())}"
     try:
@@ -202,15 +211,14 @@ def run_tool(
                 return ToolResult(False, "Пустой поисковый запрос", "", sig)
             domain = ".".join(("lite", "duckduckgo", "com"))
             url = urlunsplit(("https", domain, "/lite/", urlencode({"q": query}), ""))
-            ok, out = _fetch_url(url, timeout=timeout)
+            ok, out = _fetch_url(url, timeout=timeout, proxy=proxy)
             return ToolResult(ok, f"web_search '{_short_cmd(query, 60)}'", _clip(out, max_chars), sig)
-
 
         if name == "web_fetch":
             url = str(args.get("url", "")).strip()
             if not url.startswith(("http://", "https://")):
                 return ToolResult(False, f"Некорректный URL: {url}", "", sig)
-            ok, out = _fetch_url(url, timeout=timeout)
+            ok, out = _fetch_url(url, timeout=timeout, proxy=proxy)
             return ToolResult(ok, f"web_fetch {_short_cmd(url, 70)}", _clip(out, max_chars), sig)
 
         return ToolResult(False, f"Неизвестный инструмент: {name}", "", sig)
