@@ -51,13 +51,14 @@ class AgentUI:
             style, label = ("green", "ПРИНЯТО") if approved else ("magenta", "ОТКЛОНЕНО")
             speed = f" [dim]({tps:.1f} tok/s)[/dim]" if tps > 0 else ""
             self.console.print(Panel(Text(reason, style="white"), title=f"[bold {style}]Критик: {label}[/bold {style}]{speed}", border_style=style, padding=(0, 1)))
-    def final_answer(self, answer: str, run_file: Path, elapsed_s: float, steps_done: int, model: str = "") -> None:
+    def final_answer(self, answer: str, run_file: Path, elapsed_s: float, steps_done: int, model: str = "", avg_tps: float = 0.0) -> None:
         if self.quiet:
             print(answer)
             return
         self.console.print()
         model_tag = f" · [cyan]{model}[/cyan]" if model else ""
-        render_markdown_panel(self.console, f"[bold green]Результат[/bold green] · {steps_done} шагов · {elapsed_s:.1f}с{model_tag}", answer, style="bright_green", subtitle=f"[dim]лог: {run_file}[/dim]")
+        tps_tag = f" · [yellow]{avg_tps:.1f} tok/s[/yellow]" if avg_tps > 0 else ""
+        render_markdown_panel(self.console, f"[bold green]Результат[/bold green] · {steps_done} шагов · {elapsed_s:.1f}с{model_tag}{tps_tag}", answer, style="bright_green", subtitle=f"[dim]лог: {run_file}[/dim]")
     def info(self, msg: str) -> None:
         self.console.print(f"[cyan]{msg}[/cyan]")
     def error(self, msg: str) -> None:

@@ -13,7 +13,7 @@ from .ui import AgentUI
 __all__ = ["AgentEngine", "render_markdown_report"]
 class AgentEngine:
     def __init__(self, cfg: AgentConfig, ui: AgentUI) -> None:
-        self.cfg, self.ui = cfg, ui
+        self.cfg, self.ui, self._tps_samples = cfg, ui, []
         self.client, self.kb = OllamaClient(cfg.ollama_url), LocalKnowledgeBase(cfg.kb_index_path, cfg.embed_model)
     def close(self) -> None:
         self.client.close()
@@ -25,7 +25,10 @@ class AgentEngine:
     def _ask_json(self, model: str, sys_msg: str, payload: dict[str, Any], title: str, style: str, temp: float) -> tuple[dict[str, Any], dict[str, Any]]:
         msgs = [{"role": "system", "content": sys_msg}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
         with self.ui.stream_box(title, border_style=style) as on_token:
-            return self.client.chat_json(model, msgs, num_ctx=self.cfg.num_ctx, temperature=temp, on_token=on_token)
+            parsed, stats = self.client.chat_json(model, msgs, num_ctx=self.cfg.num_ctx, temperature=temp, on_token=on_token)
+        if (tps := float(stats.get("tok_per_s") or 0.0)) > 0:
+            self._tps_samples.append(tps)
+        return parsed, stats
     def _review_final(self, task: str, verified: list[dict[str, str]], cand: str) -> tuple[bool, str]:
         verdict, c_stats = self._ask_json(self.cfg.active_critic_model, CRITIC_PROMPT, {"task": task, "verified_facts": verified, "candidate_answer": cand}, f"[magenta]Критик ({self.cfg.active_critic_model})[/magenta]", "magenta", 0.0)
         ok, reason = bool(verdict.get("approved", False)), str(verdict.get("reason", "")).strip() or "Без комментария"
@@ -34,7 +37,7 @@ class AgentEngine:
     def _confirm(self, cmd: str, reasons: list[str]) -> bool:
         return prompt_confirm(self.cfg, self.ui.console, cmd, reasons)
     def run(self, task: str) -> Path:
-        started, stamp = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        started, stamp, self._tps_samples = time.monotonic(), datetime.now().strftime("%Y-%m-%d_%H-%M-%S"), []
         deadline = started + self.cfg.task_timeout if self.cfg.task_timeout else None
         verified, dead_ends, blocked, final_text, timed_out, streak = [], [], set(), "", False, 0
         self.ui.task_header(task)
@@ -62,8 +65,8 @@ class AgentEngine:
         if not final_text and not timed_out:
             final_text = finalize_if_needed(task, self.cfg.model, verified, self._ask_json, self._review_final)
         final_text = final_text or (f"Лимит времени (**{self.cfg.task_timeout:g} с**). Успешных шагов: **{len(verified)}**." if timed_out else f"Ответ не сформирован в пределах лимита шагов ({self.cfg.max_steps}). Успешных шагов: **{len(verified)}**.")
-        elapsed = time.monotonic() - started
+        elapsed, avg_tps = time.monotonic() - started, (round(sum(self._tps_samples) / len(self._tps_samples), 1) if self._tps_samples else 0.0)
         label = self.cfg.model if self.cfg.active_critic_model == self.cfg.model else f"{self.cfg.model} / критик: {self.cfg.active_critic_model}"
-        run_file = save_run_artifacts(self.cfg.runs_dir, stamp, {"timestamp": stamp, "task": task, "model": self.cfg.model, "critic_model": self.cfg.active_critic_model, "elapsed_seconds": round(elapsed, 2), "verified_steps": verified, "dead_ends": dead_ends, "answer": final_text})
-        self.ui.final_answer(final_text, run_file, elapsed, len(verified), model=label)
+        run_file = save_run_artifacts(self.cfg.runs_dir, stamp, {"timestamp": stamp, "task": task, "model": self.cfg.model, "critic_model": self.cfg.active_critic_model, "elapsed_seconds": round(elapsed, 2), "avg_tok_per_s": avg_tps, "verified_steps": verified, "dead_ends": dead_ends, "answer": final_text})
+        self.ui.final_answer(final_text, run_file, elapsed, len(verified), model=label, avg_tps=avg_tps)
         return run_file
